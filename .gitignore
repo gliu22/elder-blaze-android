@@ -1,0 +1,14 @@
+# made from the original game, or by the build: never to be published
+original/
+work/
+generated/
+assets/
+android/res/
+build/
+*.apk
+*.keystore
+*.jks
+__pycache__/
+.DS_Store
+.claude/
+.idea/
