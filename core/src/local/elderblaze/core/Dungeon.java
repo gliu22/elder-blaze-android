@@ -106,11 +106,22 @@ public final class Dungeon {
         if (layout == SHOP_LAYOUT) furnishShop();
         if (layout == TEMPLE_LAYOUT) templeLamps();
         placeStart();
-        // the mouths of each passage, as the end of 0x4537c0 finds them
+        // the mouths of each passage, as the end of 0x4537c0 finds them; one that was dug through other passages and
+        // rooms only has no cell of its own, and takes the mouths of the last passage it is joined to (0x453d6b)
         for (int p = 0; p < passCount; p++) {
             int[] a = nearest(passDug[p][0], passDug[p][1], p), b = nearest(passDug[p][2], passDug[p][3], p);
             passEnd[p] = new int[]{a[0], a[1], b[0], b[1]};
         }
+        for (int p = 0; p < passCount; p++) {
+            if (hasCell(p)) continue;
+            for (int k = 0; k < passCount; k++) if ((passLinks[k] >> p & 1) != 0) passEnd[p] = passEnd[k].clone();
+        }
+    }
+
+    private boolean hasCell(int region) {
+        for (int x = 0; x < SIZE; x++)
+            for (int y = 0; y < SIZE; y++) if (grid[x][y] == region && tile[x][y] != 0 && !blocked[x][y]) return true;
+        return false;
     }
 
     /** nearest() looks for any open cell, not one of a given region. */
@@ -906,7 +917,10 @@ public final class Dungeon {
      * Shortest path as a list of directions, or an empty list when the
      * target cannot be reached.
      */
-    public List<Integer> path(int fx, int fy, int tx, int ty) {
+    public List<Integer> path(int fx, int fy, int tx, int ty) { return path(fx, fy, tx, ty, null); }
+
+    /** The same going round the cells marked as taken, the last one excepted. */
+    public List<Integer> path(int fx, int fy, int tx, int ty, boolean[][] taken) {
         List<Integer> out = new ArrayList<>();
         if (!walkable(tx, ty) || (fx == tx && fy == ty)) return out;
         int[][] from = new int[SIZE][SIZE];
@@ -919,7 +933,7 @@ public final class Dungeon {
             if (c[0] == tx && c[1] == ty) break;
             for (int d = 0; d < 8; d++) {
                 int nx = c[0] + DX[d], ny = c[1] + DY[d];
-                if (canStep(c[0], c[1], d) && from[nx][ny] < 0) {
+                if (canStep(c[0], c[1], d) && from[nx][ny] < 0 && (taken == null || !taken[nx][ny] || (nx == tx && ny == ty))) {
                     from[nx][ny] = d;
                     queue.add(new int[]{nx, ny});
                 }

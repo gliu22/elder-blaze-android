@@ -73,6 +73,178 @@ public final class Game {
 
     private long at() { return landing >= 0 ? landing : clock; }
 
+    // The original plays a picture through and only then works out what it did, so nothing is ever seen to change
+    // before its cause. Here all is worked out at once; so whatever that changed goes on being shown as it was
+    // until the picture has played: scene() before, unveil() after.
+
+    /** The numbers of the two panels as they stood. */
+    private static final class Panel {
+        int level, hng, ch, maxHp, badge, mateLevel, mateCh, mateCond, mateMax;
+        String mark = "", mateMark = "";
+        boolean mateAlive, npcHostile;
+        long until;
+
+        boolean same(Panel o) {
+            return level == o.level && hng == o.hng && ch == o.ch && maxHp == o.maxHp && badge == o.badge && mateLevel == o.mateLevel
+                    && mateCh == o.mateCh && mateCond == o.mateCond && mateMax == o.mateMax && mark.equals(o.mark)
+                    && mateMark.equals(o.mateMark) && mateAlive == o.mateAlive && npcHostile == o.npcHostile;
+        }
+    }
+
+    /** What could be seen at one moment. */
+    private static final class Scene {
+        final List<Monster.Look> looks = new ArrayList<>();
+        final List<Item.Thing> things = new ArrayList<>();
+        final List<int[]> places = new ArrayList<>();
+        Panel panel;
+        long hp;
+    }
+
+    private final List<Panel> panels = new ArrayList<>();
+    /** Those gone or changed into something else, still standing there until it is seen to happen. */
+    private final List<Monster.Look> ghosts = new ArrayList<>();
+    /** Things on the floor not seen yet, and those already gone but still seen: thing, x, y, until. */
+    private final java.util.IdentityHashMap<Item.Thing, Long> veiled = new java.util.IdentityHashMap<>();
+    private final List<Object[]> goneThings = new ArrayList<>();
+    /** A trap taken away by the companion, still seen: x, y, kind, until. */
+    private long[] goneTrap;
+
+    private Panel panelNow() {
+        Panel n = new Panel();
+        n.level = level;
+        n.hng = hng;
+        n.ch = ch;
+        n.maxHp = heroMaxHp;
+        n.badge = badge();
+        n.mark = stateMark();
+        n.mateAlive = squireAlive();
+        n.mateLevel = mate.level;
+        n.mateCh = mate.ch;
+        n.mateCond = mateCondition();
+        n.mateMark = mateMark();
+        n.mateMax = squire == null ? 1 : squire.maxHp;
+        n.npcHostile = npcHostile;
+        return n;
+    }
+
+    /** The panels as they are to be shown now. */
+    private Panel panelShown() {
+        while (!panels.isEmpty() && panels.get(0).until <= clock) panels.remove(0);
+        return panels.isEmpty() ? panelNow() : panels.get(0);
+    }
+
+    private long pendingHp() {
+        long hp = heroHp;
+        for (long[] loss : heroLoss) if (loss[0] > clock) hp += loss[1];
+        return hp;
+    }
+
+    private Scene scene() {
+        Scene s = new Scene();
+        for (Monster m : monsters) s.looks.add(new Monster.Look(m));
+        if (squire != null) s.looks.add(new Monster.Look(squire));
+        if (npc != null) s.looks.add(new Monster.Look(npc));
+        s.things.addAll(lying);
+        s.places.addAll(lyingAt);
+        s.panel = panelNow();
+        s.hp = pendingHp();
+        return s;
+    }
+
+    private static boolean holds(List<?> list, Object it) {
+        for (Object o : list) if (o == it) return true;
+        return false;
+    }
+
+    /** Whatever has changed since `was` is seen to change only at `when`; harm to one already seen earlier keeps its own time. */
+    private void unveil(Scene was, long when) {
+        if (when <= clock) return;
+        for (Monster.Look l : was.looks) {
+            Monster m = l.who;
+            if (m != squire && m != npc && !holds(monsters, m)) {
+                l.until = when;
+                ghosts.add(l);
+            } else if (l.differs()) {
+                l.until = l.dyingAt < 0 && m.dyingAt >= 0 ? m.dyingAt : m.hurtAt != l.hurtAt ? m.hurtAt : when;
+                if (l.until > clock) m.keepShowing(l);
+            }
+        }
+        for (Monster m : monsters) {
+            boolean stood = false;
+            for (Monster.Look l : was.looks) stood |= l.who == m;
+            if (!stood) m.appearAt = Math.max(m.appearAt, when);
+        }
+        for (int i = 0; i < was.things.size(); i++) {
+            Item.Thing t = was.things.get(i);
+            if (t != flying && !holds(lying, t)) goneThings.add(new Object[]{t, was.places.get(i)[0], was.places.get(i)[1], when});
+        }
+        for (Item.Thing t : lying) {
+            if (t == flying || holds(was.things, t)) continue;
+            Long till = veiled.get(t);
+            if (till == null || till < when) veiled.put(t, when);
+        }
+        if (!was.panel.same(panelNow())) {
+            was.panel.until = when;
+            int i = 0;
+            while (i < panels.size() && panels.get(i).until <= when) i++;
+            panels.add(i, was.panel);
+        }
+        long rest = was.hp - pendingHp();
+        if (rest != 0) heroLoss.add(new long[]{when, rest});
+    }
+
+    private boolean veiled(Item.Thing t) {
+        Long till = veiled.get(t);
+        if (till == null) return false;
+        if (clock < till) return true;
+        veiled.remove(t);
+        return false;
+    }
+
+    /**
+     * What follows a death, once the fallen has cried out and shrunk away (0x40db90 plays that, then 0x402e80): what
+     * it leaves, the experience and any new level.
+     */
+    private void spoils(Monster m, int killerLuck, boolean ours, boolean experience, boolean byMate) {
+        long was = landing;
+        boolean saying = blowSaying;
+        Scene before = scene();
+        landing = m.dyingAt + DIE_MS;
+        blowSaying = true;
+        dropFrom(m, killerLuck, ours);
+        if (experience) shareExp(m.exp, byMate);
+        unveil(before, landing);
+        landing = was;
+        blowSaying = saying;
+    }
+
+    /** Test hooks: how a figure is shown now, and whether a thing lying there can be seen yet. */
+    public int[] shownAt(Monster m) {
+        Monster.Look l = lookOf(m);
+        return l == null ? new int[]{m.x, m.y} : new int[]{l.x, l.y};
+    }
+    public boolean shownAsleep(Monster m) {
+        Monster.Look l = lookOf(m);
+        return l == null ? m.sleeping() : l.asleep;
+    }
+    private Monster.Look lookOf(Monster m) {
+        for (Monster.Look l : ghosts) if (l.who == m && clock < l.until) return l;
+        return m.look(clock);
+    }
+    public boolean shownThere(Monster m) {
+        for (Monster.Look l : ghosts) if (l.who == m && clock < l.until) return true;
+        return (m == squire || m == npc || holds(monsters, m)) && clock >= m.appearAt;
+    }
+    public boolean thingShown(Item.Thing t) { return holds(lying, t) && !veiled(t) && !(t == flying && clock < flyUntil); }
+    public int shownHp() { return shownHeroHp(); }
+    public int shownLevel() { return panelShown().level; }
+    public int shownCh() { return panelShown().ch; }
+    public int shownBadge() { return panelShown().badge; }
+    public boolean picturePlaying() {
+        for (Shot s : shots) if (clock < s.end) return true;
+        return false;
+    }
+
     /**
      * Something in the air or on a tile for a while (the original's effect records at 0x484970):
      * 0 a hero's arrow or knife, frame base + direction (EFCT.V8, 0x44b75e); 1 a spell's picture on
@@ -204,7 +376,7 @@ public final class Game {
             if (clock >= heroLoss.get(i)[0]) heroLoss.remove(i);
             else hp += (int) heroLoss.get(i)[1];
         }
-        return Math.min(heroMaxHp, hp);
+        return Math.min(panelShown().maxHp, hp);
     }
 
     private void clearBlows() {
@@ -218,6 +390,14 @@ public final class Game {
         shots.clear();
         saysDue.clear();
         blowSaying = false;
+        panels.clear();
+        ghosts.clear();
+        veiled.clear();
+        goneThings.clear();
+        goneTrap = null;
+        beforeBlow = null;
+        if (squire != null) squire.showNow();
+        if (npc != null) npc.showNow();
     }
 
     /** Test hooks: whether blows are still playing out, and the HP the bar shows. */
@@ -575,6 +755,7 @@ public final class Game {
     public void setSenseMonsters(boolean on) { detectMonsters = on; }
     public void addGold(int n) { gold += n; }
     public void setHp(int n) { heroHp = n; }
+    public void setCh(int n) { ch = n; }
     public int mateSleepTurns() { return mate.cannotAct() ? Math.max(1, mate.timer) : 0; }
     /** Test hooks: the companion's timed states, their timer and its ATK. */
     public int mateFlags() { return mate.flags; }
@@ -624,7 +805,11 @@ public final class Game {
         for (int i = soundsDue.size() - 1; i >= 0; i--) {
             if (clock >= (Long) soundsDue.get(i)[1]) sound((String) soundsDue.remove(i)[0]);
         }
-        while (!saysDue.isEmpty() && clock >= (Long) saysDue.get(0)[1]) say((String) saysDue.remove(0)[0]);
+        while (!saysDue.isEmpty() && clock >= (Long) saysDue.get(0)[1]) {
+            Object due = saysDue.remove(0)[0];
+            if (due instanceof String[]) tell(((String[]) due)[0]);
+            else say((String) due);
+        }
         if (state == DYING && clock - deathAt >= DEATH_MS) {
             // the death sentence stands in the log for up to 11 s, or until a touch (0x44e6ec, 0x40f3c0)
             if (deathSaidAt < 0) deathSentence();
@@ -881,6 +1066,10 @@ public final class Game {
     }
 
     private void sound(String event) {
+        if (landing > clock) {
+            soundAt(event, landing);
+            return;
+        }
         String file = soundFor.get(event);
         if (file != null) p.playSound(file);
     }
@@ -2343,8 +2532,7 @@ public final class Game {
         if (m.hp <= 0) {
             m.dyingAt = at;
             reactUntil = Math.max(reactUntil, at + DIE_MS);
-            dropFrom(m, luckNow(), true);
-            gainExp(m.exp);
+            spoils(m, luckNow(), true, true, false);
         } else {
             m.hurtAt = at;
             reactUntil = Math.max(reactUntil, at + REACT_MS);
@@ -2618,6 +2806,7 @@ public final class Game {
         burst(kind, tx, ty, fly);
         landing = hit;
         blowSaying = true;
+        Scene was = scene();
         Monster m = monsterAt(tx, ty);
         if (m != null && m.dyingAt >= 0) m = null;
         if (m != null) {
@@ -2639,11 +2828,13 @@ public final class Game {
             }
             if (npc.hp <= 0) npcSlain();
         }
+        unveil(was, hit);
         landing = -1;
         blowSaying = false;
         it.charges--;
         if (it.charges <= 0) it.count = 0;
-        return hit;
+        // the others wait for it, and for the hurt or the fall it caused
+        return Math.max(hit, reactUntil);
     }
 
     /**
@@ -2817,8 +3008,9 @@ public final class Game {
                 // only the water and thunder staffs say what they did (0x440615, 0x440775)
                 if (kind >= 10) say(String.format(Lang.get(lang, Lang.NPC_DAMAGE), name, harm));
                 npc.hp = Math.max(0, npc.hp - harm);
-                pop(npc.x, npc.y, harm, false, true, clock);
-                npc.hurtAt = clock;
+                pop(npc.x, npc.y, harm, false, true, at());
+                npc.hurtAt = at();
+                reactUntil = Math.max(reactUntil, at() + REACT_MS);
                 break;
             }
             case 5:
@@ -2966,10 +3158,17 @@ public final class Game {
     private boolean blowSaying;
     private final List<Object[]> saysDue = new ArrayList<>();
 
+    /** A line, or with a third part a box, for later: in order of time, and of saying where that is the same. */
+    private void sayAt(Object text, long when) {
+        int i = saysDue.size();
+        while (i > 0 && (Long) saysDue.get(i - 1)[1] > when) i--;
+        saysDue.add(i, new Object[]{text, when});
+    }
+
     private void say(String text) {
         if (text == null) return;
         if (blowSaying && landing > clock) {
-            saysDue.add(new Object[]{text, landing});
+            sayAt(text, landing);
             return;
         }
         message = text;
@@ -3120,6 +3319,9 @@ public final class Game {
             shots.add(new Shot(0, px, py, m.x, m.y, clock, land, facing, efct(), 64, 1f, 0));
         }
         String name = m.kind.name[lang];
+        Scene before = scene();
+        landing = land;
+        blowSaying = true;
         if (heroHits(m, false)) {
             int damage = Math.max(0, blowAt(m, withWeapon(heroAtk()), heroAtk(), px, py, weapon == null ? -1 : weapon.element));
             Item.Thing used = weapon;
@@ -3143,8 +3345,7 @@ public final class Game {
                 reactUntil = m.dyingAt + DIE_MS;
                 // the original plays the ordinary hit sound on a killing blow
                 soundAt(heroHitSound(), land);
-                dropFrom(m, luckNow(), true);
-                gainExp(m.exp);
+                spoils(m, luckNow(), true, true, false);
             } else {
                 m.hurtAt = land;
                 soundAt(damage == 0 ? "no_damage" : heroHitSound(), land);
@@ -3157,6 +3358,9 @@ public final class Game {
         } else {
             soundAt("miss", land);
         }
+        unveil(before, land);
+        landing = -1;
+        blowSaying = false;
         endTurn();
         if (state != DUNGEON) return;
         // the monsters answer once the hero's swing, and what it did, have played out
@@ -3243,6 +3447,7 @@ public final class Game {
             soundAt("miss", t0 + HIT_MS);
             return;
         }
+        Scene before = scene();
         int damage = mateBlow(m);
         // The companion carries no weapon, so its blow makes the plain hit sound (0x41cf40: weapon byte 0x48b858
         // is always empty, class 10). It uses the hero's melee routine (0x44f740): the blow shows four frames in.
@@ -3255,11 +3460,11 @@ public final class Game {
         if (m.hp <= 0) {
             m.dyingAt = t0 + HIT_MS;
             blowCursor = m.dyingAt + DIE_MS;
-            dropFrom(m, LUCK, true);
-            shareExp(m.exp, true);
+            spoils(m, LUCK, true, true, true);
         } else {
             m.hurtAt = t0 + HIT_MS;
         }
+        unveil(before, t0 + HIT_MS);
     }
 
     /** Whether an adventurer who has turned on the hero, the shopkeeper apart, is within so many cells of a cell. */
@@ -3280,6 +3485,7 @@ public final class Game {
         long t0 = Math.max(clock, blowCursor), lands = t0 + HIT_MS;
         squire.attackedAt = t0;
         blowCursor = t0 + ATTACK_MS;
+        Scene before = scene();
         int damage = duel(mate.ch, mate.muddled(), mate.dex(), LUCK, null, mate.atk(), false, npcDef, npcAgl, LUCK,
                 npcStill || npcDazedTurns, false, npc.facing, squire.x - npc.x, squire.y - npc.y);
         if (damage < 0) {
@@ -3303,12 +3509,14 @@ public final class Game {
         pop(npc.x, npc.y, damage, false, true, lands);
         blowCursor = lands + REACT_MS;
         if (npc.hp <= 0) {
+            landing = lands;
             npcSlain();
-            npc.dyingAt = lands;
+            landing = -1;
             blowCursor = lands + DIE_MS;
         } else {
             npc.hurtAt = lands;
         }
+        unveil(before, lands);
     }
 
     private boolean mateSteps(int step) {
@@ -3625,13 +3833,21 @@ public final class Game {
             blowSaying = false;
             return;
         }
+        Scene before = scene();
         mateCasts(ability, m, c[3], c[4]);
+        unveil(before, hit);
         endBlow();
         if (blowCursor < hit) blowCursor = hit;
+        if (m != null && m.dyingAt >= 0) blowCursor = Math.max(blowCursor, m.dyingAt + DIE_MS);
     }
 
     /** Test hooks: the companion's bolt at a monster, any of its abilities, and the hero put to sleep for some turns. */
     public void mateBolt(int element, Monster m) { mateCasts(element, m, -1, -1); }
+    /** Test hook: the companion's ability with its light and all, as in a turn. */
+    public void mateCastAt(int ability, Monster m) {
+        mateCast = new int[]{ability, m == null ? px : m.x, m == null ? py : m.y, -1, -1};
+        mateCastNow();
+    }
     public void mateAbility(int ability, Monster m, int trapX, int trapY) { mateCasts(ability, m, trapX, trapY); }
     public void sleepHero(int turns) { timed(ST_ASLEEP, turns); }
 
@@ -3653,14 +3869,15 @@ public final class Game {
                 // the one line is the harm done (0x4386a0); then the sweep every blow ends with (0x403d3a ->
                 // 0x4050b0): it wakes only one whose timer is at 0, so one put to sleep for a time sleeps on
                 say(String.format(Lang.get(lang, Lang.MATE_DAMAGE), m.kind.name[lang], dmg));
+                m.barHp = clock < m.barUntil ? m.barHp : m.hp;
+                m.barUntil = at();
                 m.hp -= dmg;
                 landed = true;
                 pop(m.x, m.y, dmg, false, false, at());
                 struck(m);
                 if (m.hp <= 0) {
                     m.dyingAt = at();
-                    dropFrom(m, LUCK, true);
-                    shareExp(m.exp, true);
+                    spoils(m, LUCK, true, true, true);
                 } else {
                     m.hurtAt = at();
                 }
@@ -3694,6 +3911,7 @@ public final class Game {
                 return;
             case 9:
                 if (trapX < 0 || trap[trapX][trapY] < 0) return;
+                if (landing > clock) goneTrap = new long[]{trapX, trapY, trap[trapX][trapY], landing};
                 trap[trapX][trapY] = -1;
                 say(String.format(Lang.get(lang, Lang.MA_TRAP), who));
                 return;
@@ -4387,7 +4605,10 @@ public final class Game {
         endBlow();
     }
 
+    private Scene beforeBlow;
+
     private void startBlow(Monster m) {
+        beforeBlow = scene();
         long start = Math.max(clock, blowCursor);
         m.attackedAt = start;
         landing = start + SWING_MS;
@@ -4398,6 +4619,8 @@ public final class Game {
 
     /** The next monster starts once this one's swing, and any hurt frames it caused, have played. */
     private void endBlow() {
+        if (beforeBlow != null) unveil(beforeBlow, landing);
+        beforeBlow = null;
         blowCursor = landing + (landed ? REACT_MS : 0);
         landing = -1;
         blowSaying = false;
@@ -4636,8 +4859,8 @@ public final class Game {
             int tx = who == 1 ? px : who == 2 ? squire.x : npc.x, ty = who == 1 ? py : who == 2 ? squire.y : npc.y;
             int power = m.magic();
             boolean cross = (a & 0x80) != 0;
-            sound(cross ? "spell_demon" : "spell");
-            say(String.format(Lang.get(lang, Lang.SPELL), name));
+            soundWhen(cross ? "spell_demon" : "spell", m.attackedAt);
+            sayAt(String.format(Lang.get(lang, Lang.SPELL), name), m.attackedAt);
             // the target's hurt frames and number first, then each one standing west, north, east and south
             // of it in turn, every one after the last has played (0x410377, 0x4103d4)
             long base = at();
@@ -4695,7 +4918,7 @@ public final class Game {
                 return;
             }
             int d = king ? rr(30, 50) : m.kind.number == 3 ? rr(14, 20) : rr(20, 30);
-            sound(king ? "breath_king" : "breath");
+            soundWhen(king ? "breath_king" : "breath", m.attackedAt);
             if (atHero) {
                 hurtHero(d, null);   // the original shows no line for the breath, only the number
             } else if (who == 3) {
@@ -5889,6 +6112,8 @@ public final class Game {
                 left = spellElement(left, Item.ELEM[element >= 0 ? element : 4][3]);
                 Person who = people[npcType];
                 who.liking -= who.liking / 5;
+                npc.barHp = clock < npc.barUntil ? npc.barHp : npc.hp;
+                npc.barUntil = at();
                 npc.hp -= Math.max(0, left);
                 pop(npc.x, npc.y, Math.max(0, left), false, true, at());
                 npc.hurtAt = at();
@@ -5982,9 +6207,15 @@ public final class Game {
             }
             spellLight(tx, ty, cells, clock, land);
             soundAt("hit_wizard", land);
+            say(String.format(Lang.get(lang, Lang.CAST), name));
+            Scene before = scene();
             landing = land;
-            say(String.format(Lang.get(lang, Lang.CAST), name) + " " + spellLands(spell, tx, ty));
+            blowSaying = true;
+            String did = spellLands(spell, tx, ty);
+            if (!did.isEmpty()) say(did);
+            unveil(before, land);
             landing = -1;
+            blowSaying = false;
             reactUntil = Math.max(reactUntil, land);
         }
         endTurn();
@@ -6036,22 +6267,35 @@ public final class Game {
                         harm = 0;
                     }
                     heroAttackedAt = clock;
+                    Scene before = scene();
+                    landing = clock + SWING_MS;
+                    blowSaying = true;
                     breakGear(weapon);
                     sound("hit_weapon");
                     npc.hp -= harm;
-                    pop(npc.x, npc.y, harm, false, true, clock);
-                    npc.hurtAt = clock;
+                    pop(npc.x, npc.y, harm, false, true, landing);
+                    npc.hurtAt = landing;
+                    reactUntil = Math.max(reactUntil, landing + REACT_MS);
                     if (npc.hp <= 0) npcSlain(false);
+                    unveil(before, landing);
+                    landing = -1;
+                    blowSaying = false;
                     break;
                 }
                 int damage = Math.max(0, blowAt(m, withWeapon(heroAtk()) + weapon.durability, heroAtk(), px, py, weapon.element));
                 ch -= 10;
                 damage = Math.min(99, rr(2 * (damage / 3), damage));
                 heroAttackedAt = clock;
+                Scene before = scene();
+                landing = clock + SWING_MS;
+                blowSaying = true;
                 Item.Thing lost = weapon;
                 breakGear(lost);
                 sound("hit_weapon");
                 hurtByBlow(m, damage);
+                unveil(before, landing);
+                landing = -1;
+                blowSaying = false;
                 break;
             }
             case THIEF: {
@@ -6094,7 +6338,7 @@ public final class Game {
                 return;
         }
         endTurn();
-        if (state == DUNGEON) monsterTurnAt = clock + ATTACK_MS;
+        if (state == DUNGEON) monsterTurnAt = Math.max(clock + ATTACK_MS, reactUntil);
     }
 
     private void renderSpells() {
@@ -6258,6 +6502,9 @@ public final class Game {
     private String npcName() { return npcType == WANDERER ? Lang.WANDERERS[lang][npcNameIndex] : Lang.PEOPLE[lang][npcType]; }
 
     /** Test hook: put an adventurer of a type on a tile. */
+    /** For the checks: the adventurer's turn alone, nobody else's. */
+    public void letAdventurerAct() { npcAct(); }
+
     public void putAdventurer(int type, int x, int y) { makeAdventurer(type, x, y); }
 
     /** Who turns up on a new floor (0x4281d0): one time in five above floor 26, never with the Elder Blaze. */
@@ -6383,7 +6630,56 @@ public final class Game {
             npc.wayY = npc.y;
             route(npc, tx, ty, facing);
         }
+        npcGo();
+    }
+
+    /**
+     * One step toward its waypoint, by the original's step and detour. That detour can lead round and round a wall, a
+     * fire or a sign for ever, in the original too; here somebody who has come no nearer to the same waypoint for
+     * PATIENCE turns takes the shortest way to it instead. Ours, not the original's.
+     */
+    private void npcGo() {
+        int far = Math.max(Math.abs(npc.wayX - npc.x), Math.abs(npc.wayY - npc.y));
+        if (npc.wayX != npcLegX || npc.wayY != npcLegY) {
+            npcLegX = npc.wayX;
+            npcLegY = npc.wayY;
+            npcNearest = far;
+            npcLost = 0;
+        } else if (far < npcNearest && npcLost < PATIENCE) {
+            npcNearest = far;
+            npcLost = 0;
+        } else {
+            npcLost++;
+        }
+        if (npcLost >= PATIENCE && far > 1) {
+            boolean[][] taken = new boolean[Dungeon.SIZE][Dungeon.SIZE];
+            taken[px][py] = true;
+            if (squire != null && squire.dyingAt < 0) taken[squire.x][squire.y] = true;
+            for (Monster m : monsters) if (m.dyingAt < 0) taken[m.x][m.y] = true;
+            List<Integer> way = map.path(npc.x, npc.y, npc.wayX, npc.wayY, taken);
+            if (!way.isEmpty() && occupant(npc.x + Dungeon.DX[way.get(0)], npc.y + Dungeon.DY[way.get(0)]) == 0) {
+                npcStep(way.get(0));
+                return;
+            }
+        }
         npcActs(routeStep(npc, MOVER_ADVENTURER, npc.x, npc.y, npc.wayX, npc.wayY));
+    }
+
+    private static final int PATIENCE = 12;
+    private int npcLegX = -1, npcLegY = -1, npcNearest, npcLost;
+
+    /** A wanderer's goal or waypoint with a fire, a sign or a wall on it moves to the nearest cell one can stand on (ours). */
+    private void npcSettle() {
+        if (!map.walkable(npc.targetX, npc.targetY)) {
+            int[] n = map.nearest(npc.targetX, npc.targetY, Dungeon.ANY);
+            npc.targetX = n[0];
+            npc.targetY = n[1];
+        }
+        if (!map.walkable(npc.wayX, npc.wayY)) {
+            int[] n = map.nearest(npc.wayX, npc.wayY, Dungeon.ANY);
+            npc.wayX = n[0];
+            npc.wayY = n[1];
+        }
     }
 
     private void npcActs(int a) {
@@ -6403,7 +6699,8 @@ public final class Game {
         }
         if (npc.x != npc.targetX || npc.y != npc.targetY) {
             if (npc.x == npc.wayX && npc.y == npc.wayY) route(npc, npc.targetX, npc.targetY, facing);
-            npcActs(routeStep(npc, MOVER_ADVENTURER, npc.x, npc.y, npc.wayX, npc.wayY));
+            npcSettle();
+            npcGo();
             return;
         }
         // the nearest thing in growing squares round it, taken only in its own region (0x4291a0)
@@ -6419,6 +6716,8 @@ public final class Game {
                         if (t.kind.category == Item.CHEST || t.kind.category == Item.ELDER_BLAZE || t.forSale || t.stuck) continue;
                         if (npcType == TAMER && t.kind.category != Item.SCROLL) continue;
                         if (cx == npc.x && cy == npc.y) continue;
+                        // a full pack leaves it lying: walking to it would only lead back and forth (ours)
+                        if (t.kind.category != Item.GOLD && npcPack.size() >= PACK_SIZE) continue;
                         npcToward(cx, cy, true);
                         return;
                     }
@@ -6429,7 +6728,8 @@ public final class Game {
         npc.wayY = npc.y;
         npc.facing = npc.facing & 7;
         wanderTarget(npc);
-        npcActs(routeStep(npc, MOVER_ADVENTURER, npc.x, npc.y, npc.wayX, npc.wayY));
+        npcSettle();
+        npcGo();
     }
 
     private int lyingIndex(int x, int y) {
@@ -6533,20 +6833,28 @@ public final class Game {
     private void npcStrikes(Monster target) {
         int d = directionTo(target.x - npc.x, target.y - npc.y);
         if (d >= 0) npc.facing = d;
-        npc.attackedAt = clock;
+        long t0 = Math.max(clock, blowCursor), lands = t0 + HIT_MS;
+        npc.attackedAt = t0;
+        blowCursor = t0 + ATTACK_MS;
         // as compiled (0x4044c9, 0x404514): the chance is worked out for the HERO and the damage for the
         // COMPANION, stance, place and CH and all, whoever the adventurer is
         if (!heroHits(target, false)) return;
+        Scene before = scene();
         int damage = mateBlow(target);
+        target.barHp = clock < target.barUntil ? target.barHp : target.hp;
+        target.barUntil = lands;
         target.hp -= damage;
-        pop(target.x, target.y, damage, false, false, clock);
+        pop(target.x, target.y, damage, false, false, lands);
+        blowCursor = lands + REACT_MS;
         if (target.hp <= 0) {
             // a monster an adventurer defeats gives nobody experience
-            target.dyingAt = clock;
-            dropFrom(target, LUCK, false);
+            target.dyingAt = lands;
+            blowCursor = lands + DIE_MS;
+            spoils(target, LUCK, false, false, false);
         } else {
-            target.hurtAt = clock;
+            target.hurtAt = lands;
         }
+        unveil(before, lands);
     }
 
     private void npcActOnce() {
@@ -6569,7 +6877,12 @@ public final class Game {
             if (beside(npc.x, npc.y, px, py)) {
                 int d = directionTo(px - npc.x, py - npc.y);
                 if (d >= 0) npc.facing = d;
-                npc.attackedAt = clock;
+                Scene before = scene();
+                npc.attackedAt = Math.max(clock, blowCursor);
+                landing = npc.attackedAt + HIT_MS;
+                landed = false;
+                blowSaying = true;
+                monsterCritical = false;
                 int damage = duel(npcCh, false, npcDex, LUCK, null, npcAtk, false, heroDef(), heroAgl(), luckNow(),
                         helpless() || status == ST_CONFUSED || heldBy != null, dodgeAll, facing, npc.x - px, npc.y - py);
                 if (damage >= 0) {
@@ -6591,6 +6904,10 @@ public final class Game {
                 } else {
                     hurtHero(damage, null);
                 }
+                unveil(before, landing);
+                blowCursor = Math.max(npc.attackedAt + ATTACK_MS, landing + (landed ? REACT_MS : 0));
+                landing = -1;
+                blowSaying = false;
             } else {
                 npcToward(px, py, false);
             }
@@ -7509,8 +7826,14 @@ public final class Game {
      */
     private void npcSlain(boolean byHand) {
         // 5.3: no experience; it is not forgotten, by the one or by the others; what it carried falls
-        npc.dyingAt = clock;
-        sound(npcType == FEI ? "cry_fei" : "cry");
+        long was = landing;
+        boolean saying = blowSaying;
+        npc.dyingAt = at();
+        reactUntil = Math.max(reactUntil, npc.dyingAt + DIE_MS);
+        soundAt(npcType == FEI ? "cry_fei" : "cry", npc.dyingAt + REACT_MS);
+        Scene before = scene();
+        landing = npc.dyingAt + DIE_MS;
+        blowSaying = true;
         Person who = people[npcType];
         who.liking = 0;
         who.grudge = true;
@@ -7532,6 +7855,9 @@ public final class Game {
         }
         npcPack.clear();
         say(String.format(Lang.get(lang, Lang.NPC_EXPIRED), npcName()));
+        unveil(before, landing);
+        landing = was;
+        blowSaying = saying;
         saveMeta();
     }
 
@@ -7546,7 +7872,9 @@ public final class Game {
             if (npc != null && npc.dyingAt < 0) heroWanted = true;
             return;
         }
-        long land = clock;
+        // the blow shows four frames into the swing, as at a monster (0x44f740)
+        long land = clock + HIT_MS;
+        boolean melee = beside(px, py, npc.x, npc.y);
         if (!beside(px, py, npc.x, npc.y)) {
             // an arrow, stopped by the first monster in its way like any other
             Monster in = firstInLine(npc.x, npc.y, null);
@@ -7558,6 +7886,9 @@ public final class Game {
             shots.add(new Shot(0, px, py, npc.x, npc.y, clock, land, facing, efct(), 64, 1f, 0));
         }
         heroAttackedAt = clock;
+        Scene before = scene();
+        landing = land;
+        blowSaying = true;
         if (!npcHostile) turnHostile();
         // one that cannot move or is confused is always hit (0x401eb9, flags 0x257)
         int damage = duel(ch, status == ST_BLIND || status == ST_CONFUSED, heroDex(), luckNow(), weapon, heroAtk(), sureHit,
@@ -7577,8 +7908,8 @@ public final class Game {
         if (damage < 0) {
             sound("miss");
         } else {
-            if (land > clock) soundAt(damage == 0 ? "no_damage" : "hit", land);
-            else sound(damage == 0 ? "no_damage" : "hit");
+            sound(damage == 0 ? "no_damage" : "hit");
+            if (melee) heroHoldUntil = land + REACT_MS;
             npc.hp -= damage;
             pop(npc.x, npc.y, damage, false, true, land);
             npc.hurtAt = land;
@@ -7586,8 +7917,11 @@ public final class Game {
                 npcSlain(true);
             }
         }
+        unveil(before, land);
+        landing = -1;
+        blowSaying = false;
         endTurn();
-        if (state == DUNGEON) monsterTurnAt = land + ATTACK_MS;
+        if (state == DUNGEON) monsterTurnAt = Math.max(land + ATTACK_MS, reactUntil);
     }
 
     // ----- titles, the held knife, the escort (docs/adventurers.md 3.9, 4.4; docs/shop_and_throwing.md 1, 6.2) -----
@@ -7650,6 +7984,9 @@ public final class Game {
         long land = clock + Math.max(1, lineSteps) * FRAME_MS;
         shots.add(new Shot(0, px, py, m.x, m.y, clock, land, facing, efct(), 0, 1f, 0));
         String name = m.kind.name[lang];
+        Scene before = scene();
+        landing = land;
+        blowSaying = true;
         // (0x41f341, mode 1: anyone but an archer loses the monster's evasion a second time)
         if (heroHits(m, true)) {
             // the base ATK, the knife's own and its plus, the level and 2 (a third of the level more for an archer),
@@ -7666,15 +8003,16 @@ public final class Game {
             // the thrower and the harm are both said (0x41f3d8, 0x41f3f8)
             say(String.format(Lang.get(lang, Lang.KNIFE_THROWN), heroDisplayName()));
             say(String.format(Lang.get(lang, Lang.KNIFE_HURT), name, damage));
-            landing = land;
             hurtByBlow(m, damage);
-            landing = -1;
             maybeSplit(m, land);
         } else {
             soundAt("miss", land);
             say(String.format(Lang.get(lang, Lang.KNIFE_THROWN), heroDisplayName()));
             say(String.format(Lang.get(lang, Lang.KNIFE_DODGED), name));
         }
+        unveil(before, land);
+        landing = -1;
+        blowSaying = false;
         if (--hand.count <= 0) {
             pack.remove(hand);
             hand = null;
@@ -7699,6 +8037,9 @@ public final class Game {
         int damage = duelWith(ch, status == ST_BLIND || status == ST_CONFUSED, heroDex(), luckNow(), weapon, power, heroAtk(),
                 heroClass == ARCHER ? 0 : luckNow() + 2 * heroAgl(), sureHit, npcDef, npcAgl, LUCK, npcStill || npcDazedTurns, false,
                 npc.facing, px - npc.x, py - npc.y);
+        Scene before = scene();
+        landing = land;
+        blowSaying = true;
         say(String.format(Lang.get(lang, Lang.KNIFE_THROWN), heroDisplayName()));
         if (damage < 0) {
             soundAt("miss", land);
@@ -7720,6 +8061,9 @@ public final class Game {
             npc.hurtAt = land;
             if (npc.hp <= 0) npcSlain(false);
         }
+        unveil(before, land);
+        landing = -1;
+        blowSaying = false;
         if (--hand.count <= 0) {
             pack.remove(hand);
             hand = null;
@@ -8165,7 +8509,9 @@ public final class Game {
                 landing = reach;
                 blowSaying = true;
                 turnWaits = reach;
+                Scene before = scene();
                 handOver(index);
+                if (state == DUNGEON) unveil(before, reach);
                 landing = -1;
                 blowSaying = false;
                 turnWaits = -1;
@@ -8186,6 +8532,7 @@ public final class Game {
         }
         landing = land;
         blowSaying = true;
+        Scene before = scene();
         String what = describe(it);
         boolean used = false;
         int cat = it.kind.category;
@@ -8255,10 +8602,12 @@ public final class Game {
             // down inside the rock, it vanishes (0x421400, 0x41f211, 0x41f1cd)
             if (!landed) say(String.format(Lang.get(lang, map.walkable(x, y) ? Lang.THROW_BROKEN : Lang.THROWN_LOST), what));
         }
+        unveil(before, land);
         landing = -1;
         blowSaying = false;
         endTurn();
-        if (state == DUNGEON) monsterTurnAt = Math.max(clock + ATTACK_MS, land);
+        // the others wait for it, and for the hurt or the fall it caused
+        if (state == DUNGEON) monsterTurnAt = Math.max(clock + ATTACK_MS, Math.max(land, reactUntil));
     }
 
     /** Test hook: how many pictures are in the air or playing on a tile. */
@@ -8812,6 +9161,8 @@ public final class Game {
      */
     private void holyCircle() {
         holyUsed = true;
+        // the panels are drawn again only when the light has gone (0x416000 after 0x44dd50)
+        Scene before = scene();
         if (!squireAlive()) {
             Monster.Kind kind = monsterTable.kinds.get(SQUIRE_KIND);
             for (int d = 0; d < 8 && kind != null; d++) {
@@ -8823,6 +9174,7 @@ public final class Game {
                 mate.timer = 0;
                 say(String.format(Lang.get(lang, Lang.REVIVED), kind.name[lang]));
                 holyLight(x, y);
+                unveil(before, holyFadesAt);
                 return;
             }
         }
@@ -8835,6 +9187,7 @@ public final class Game {
         }
         say(Lang.get(lang, Lang.HOLY));
         holyLight(px, py);
+        unveil(before, holyFadesAt);
     }
 
     /** When the used circle's tiles turn back to plain floor; -1 when none is waiting to. */
@@ -10089,8 +10442,10 @@ public final class Game {
                 // light map's shade for the cell (0x44ac0c: shade table cell[6])
                 p.setShade(shade[x][y]);
                 tiles.draw(p, map.tile[x][y], sx - TILE_W / 2, sy - TILE_H / 2);
-                if (trap[x][y] >= 0 && !trapHidden[x][y]) {
-                    int frame = 40 + TRAP_FRAME[trap[x][y]];
+                int there = goneTrap != null && goneTrap[0] == x && goneTrap[1] == y && clock < goneTrap[3] ? (int) goneTrap[2]
+                        : trapHidden[x][y] ? -1 : trap[x][y];
+                if (there >= 0) {
+                    int frame = 40 + TRAP_FRAME[there];
                     tiles.draw(p, frame, sx - TILE_W / 2, sy + TILE_H / 2 - tiles.height(frame));
                 }
                 if (map.decor[x][y] != 0) {
@@ -10107,11 +10462,22 @@ public final class Game {
         for (int i = 0; i < lying.size(); i++) {
             int[] at = lyingAt.get(i);
             p.setShade(shadeAt(at[0], at[1]));
-            if (lying.get(i) == flying && clock < flyUntil) continue;
+            if ((lying.get(i) == flying && clock < flyUntil) || veiled(lying.get(i))) continue;
             int frame = lying.get(i).kind.floorFrame;
             int sx = originX + Math.round((at[0] - cx - (at[1] - cy)) * (TILE_W / 2f));
             int sy = originY + Math.round((at[0] - cx + (at[1] - cy)) * (TILE_H / 2f));
             floorItems.draw(p, frame, sx - TILE_W / 2, sy + 8 - floorItems.height(frame));
+        }
+        for (int i = goneThings.size() - 1; i >= 0; i--) {
+            Object[] t = goneThings.get(i);
+            if (clock >= (Long) t[3]) {
+                goneThings.remove(i);
+                continue;
+            }
+            int x = (Integer) t[1], y = (Integer) t[2], frame = ((Item.Thing) t[0]).kind.floorFrame;
+            p.setShade(shadeAt(x, y));
+            floorItems.draw(p, frame, originX + Math.round((x - cx - (y - cy)) * (TILE_W / 2f)) - TILE_W / 2,
+                    originY + Math.round((x - cx + (y - cy)) * (TILE_H / 2f)) + 8 - floorItems.height(frame));
         }
         drawMarks(cx, cy, originX, originY);
         Standing h = new Standing();
@@ -10128,8 +10494,27 @@ public final class Game {
             float t = Math.max(0f, Math.min(1f, (clock - m.movedAt) / STEP_MS));
             Standing s = new Standing();
             s.monster = m;
+            s.look = m.look(clock);
             s.x = m.fromX + (m.x - m.fromX) * t;
             s.y = m.fromY + (m.y - m.fromY) * t;
+            if (s.look != null && (s.look.x != m.x || s.look.y != m.y)) {
+                s.x = s.look.x;
+                s.y = s.look.y;
+            }
+            s.depth = s.x + s.y;
+            standing.add(s);
+        }
+        for (int i = ghosts.size() - 1; i >= 0; i--) {
+            Monster.Look l = ghosts.get(i);
+            if (clock >= l.until) {
+                ghosts.remove(i);
+                continue;
+            }
+            Standing s = new Standing();
+            s.monster = l.who;
+            s.look = l;
+            s.x = l.x;
+            s.y = l.y;
             s.depth = s.x + s.y;
             standing.add(s);
         }
@@ -10148,7 +10533,7 @@ public final class Game {
             int sy = originY + Math.round((s.x - cx + (s.y - cy)) * (TILE_H / 2f));
             // the light of the figure's own cell (0x44ae8a): for one on the move, the cell it is stepping onto, the
             // whole step through (it is entered there on the map as it sets off); the hero is drawn unshaded (0x44b496)
-            p.setShade(s.hero ? 1 : s.monster != null ? shadeAt(s.monster.x, s.monster.y) : shadeAt(Math.round(s.x), Math.round(s.y)));
+            p.setShade(s.hero ? 1 : s.look != null ? shadeAt(s.look.x, s.look.y) : s.monster != null ? shadeAt(s.monster.x, s.monster.y) : shadeAt(Math.round(s.x), Math.round(s.y)));
             if (s.decor != 0) {
                 int frame = s.decor;
                 if (frame >= Dungeon.FIXTURE_FIRST && frame < Dungeon.FIXTURE_FIRST + FIXTURE_FRAMES) {
@@ -10170,7 +10555,7 @@ public final class Game {
             } else {
                 Monster m = s.monster;
                 if (m.invisible && !canSeeInvisible() && m.dyingAt < 0) continue;
-                if (m.disguised && !canSeeInvisible()) {
+                if ((s.look != null ? s.look.disguised : m.disguised) && !canSeeInvisible()) {
                     // the Mimic sits there as a chest, the Xeroc as a statue
                     if (m.kind.number == 31) floorItems.draw(p, 0x0d, sx - TILE_W / 2, sy + 8 - floorItems.height(0x0d));
                     else tiles.draw(p, 0x47, sx - TILE_W / 2, sy + TILE_H / 2 - tiles.height(0x47));
@@ -10185,15 +10570,15 @@ public final class Game {
                     look.drawCentred(p, monsterFrame(m), sx + CENTRE_X, sy + CENTRE_Y);
                 }
                 // my own mark, not the original's: a Z that bobs over a monster that is asleep
-                if (m != squire && m != npc && m.dyingAt < 0 && m.sleeping()) {
+                if (m != squire && m != npc && m.dyingAt < 0 && (s.look != null ? s.look.asleep : m.sleeping())) {
                     p.drawText("Z", sx + 16, sy - FOOT_Y - 6 - (int) ((clock / 500) % 2) * 3, 13, 0xFFB8D8FF);
                 }
                 // hit points bar: full for an untouched monster of its level
                 int max = Math.max(1, m.maxHp);
-                int bar = Math.max(1, Math.min(28, 28 * Math.max(0, clock < m.barUntil ? m.barHp : m.hp) / max));
+                int bar = Math.max(1, Math.min(28, 28 * Math.max(0, clock < m.barUntil ? m.barHp : s.look != null ? s.look.hp : m.hp) / max));
                 int barY = sy - (m == squire ? 40 : FOOT_Y + 8);   // the companion is short
                 p.fillRect(sx - 15, barY, 30, 4, 0xA0000000);
-                p.fillRect(sx - 14, barY + 1, bar, 2, m == squire ? 0xFF40C040 : m == npc ? (npcHostile ? 0xFFE04030 : 0xFF60A0FF) : 0xFFE04030);
+                p.fillRect(sx - 14, barY + 1, bar, 2, m == squire ? 0xFF40C040 : m == npc ? (panelShown().npcHostile ? 0xFFE04030 : 0xFF60A0FF) : 0xFFE04030);
                 if (m == npc) p.drawText(npcName(), sx - p.textWidth(npcName(), 10) / 2, barY - 3, 10, 0xFFFFFFFF);
             }
         }
@@ -10326,18 +10711,19 @@ public final class Game {
         // the Lv/Hng/HP/CH panel (0x416000): no numbers for HP or CH, they are on the status sheet
         int x = vw - 136, y = BAR_Y;
         art.draw("WND_ETC", state == STATUS_WND ? 2 : 1, x, y);
-        smallDigits(level, x + 36, y + 8, 1);
-        smallDigits(hng / 10, x + 84, y + 8, 1);
+        Panel shown = panelShown();
+        smallDigits(shown.level, x + 36, y + 8, 1);
+        smallDigits(shown.hng / 10, x + 84, y + 8, 1);
         // the red behind the HP bar flickers when a quarter or less is left, faster as it falls
-        int pct = heroMaxHp == 0 ? 100 : Math.max(0, shownHeroHp()) * 100 / heroMaxHp;
+        int pct = shown.maxHp == 0 ? 100 : Math.max(0, shownHeroHp()) * 100 / shown.maxHp;
         int[] reds = {0xFFCB1212, 0xFFDA1414, 0xFFE23314, 0xFFEA5015};
         int flick = pct <= 10 ? (int) (clock / 33) & 3 : pct <= 20 ? (int) (clock / 66) & 3 : pct <= 25 ? (int) (clock / 100) & 3 : 0;
         p.fillRect(x + 28, y + 24, 84, 8, reds[flick]);
         bars.drawPart(p, 1, x + 28, y + 24, 84 * pct / 100);
         p.fillRect(x + 28, y + 36, 84, 8, reds[0]);
-        bars.drawPart(p, 2, x + 28, y + 36, 84 * ch / 100);
-        condition(badge(), x + 96, y + 4);
-        if (!stateMark().isEmpty()) p.drawText(stateMark(), x + 100, y + 20, 10, 0xFFFFE080);
+        bars.drawPart(p, 2, x + 28, y + 36, 84 * shown.ch / 100);
+        condition(shown.badge, x + 96, y + 4);
+        if (!shown.mark.isEmpty()) p.drawText(shown.mark, x + 100, y + 20, 10, 0xFFFFE080);
     }
 
     /** The touch controls, in the original's art: MENU between the bar and the panel, the companion under the panel. */
@@ -10368,10 +10754,11 @@ public final class Game {
         art.draw("WND_ETC", 1, x, y);
         p.drawImage("stone", 4, 4, 88, 18, x + 38, y + 2, 88, 18);
         p.fillRect(x + 38, y + 5, 87, 15, 0xFF000000);
-        smallDigits(mate.level, x + 36, y + 8, 1);
-        boolean alive = squireAlive();
-        int cond = alive ? mateCondition() : 0;
-        String mark = alive ? mateMark() : Lang.MARKS[lang][6];
+        Panel shown = panelShown();
+        smallDigits(shown.mateLevel, x + 36, y + 8, 1);
+        boolean alive = shown.mateAlive && squire != null;
+        int cond = alive ? shown.mateCond : 0;
+        String mark = alive ? shown.mateMark : Lang.MARKS[lang][6];
         int room = cond != 0 ? 56 : mark.isEmpty() ? 83 : 81 - p.textWidth(mark, 10);
         String name = squireName.isEmpty() ? mateName() : squireName;
         int size = 11;
@@ -10384,8 +10771,10 @@ public final class Game {
         p.fillRect(x + 28, y + 24, 84, 8, alive ? 0xFFCB1212 : 0xFF202020);
         p.fillRect(x + 28, y + 36, 84, 8, alive ? 0xFFCB1212 : 0xFF202020);
         if (!alive) return;
-        bars.drawPart(p, 1, x + 28, y + 24, 84 * Math.max(0, Math.min(squire.maxHp, clock < squire.barUntil ? squire.barHp : squire.hp)) / Math.max(1, squire.maxHp));
-        bars.drawPart(p, 2, x + 28, y + 36, 84 * Math.max(0, Math.min(100, mate.ch)) / 100);
+        Monster.Look look = squire.look(clock);
+        int hp = clock < squire.barUntil ? squire.barHp : look != null ? look.hp : squire.hp;
+        bars.drawPart(p, 1, x + 28, y + 24, 84 * Math.max(0, Math.min(shown.mateMax, hp)) / Math.max(1, shown.mateMax));
+        bars.drawPart(p, 2, x + 28, y + 36, 84 * Math.max(0, Math.min(100, shown.mateCh)) / 100);
     }
 
     /** The companion's condition as a frame of ST_CON, 0 when it is well. */
@@ -10875,7 +11264,7 @@ public final class Game {
         for (int i = 0; i < lying.size(); i++) {
             int[] at = lyingAt.get(i);
             if (at[0] != x || at[1] != y) continue;
-            if (lying.get(i) == flying && clock < flyUntil) continue;
+            if ((lying.get(i) == flying && clock < flyUntil) || veiled(lying.get(i))) continue;
             int frame = lying.get(i).kind.floorFrame;
             floorItems.draw(p, frame, sx - TILE_W / 2, sy + 8 - floorItems.height(frame));
         }
@@ -11012,7 +11401,8 @@ public final class Game {
         }
         for (Monster m : monsters) {
             if (phase || !detectMonsters || m.dyingAt >= 0 || ((m.invisible || m.disguised) && !canSeeInvisible())) continue;
-            mapDot(cx, top, m.x, m.y, 0xFFDA1414);
+            int[] at = shownAt(m);
+            if (clock >= m.appearAt) mapDot(cx, top, at[0], at[1], 0xFFDA1414);
         }
         mapDot(cx, top, px, py, 0xFFFFFFFF);
     }
@@ -11627,6 +12017,11 @@ public final class Game {
     private void tell(String text) { tell(text, false); }
 
     private void tell(String text, boolean two) {
+        if (blowSaying && landing > clock && !two) {
+            // what someone has to say about a spell comes when it has struck
+            sayAt(new String[]{text}, landing);
+            return;
+        }
         text = bare(text);
         lastTold = text;
         if (boxesCloseThemselves) {
@@ -13174,13 +13569,20 @@ public final class Game {
     /** Harm to the adventurer on the floor; one that falls this way is not held against the hero. */
     private void hurtNpc(int d) {
         landed = true;
+        npc.barHp = clock < npc.barUntil ? npc.barHp : npc.hp;
+        npc.barUntil = at();
         npc.hp -= d;
         pop(npc.x, npc.y, d, false, true, at());
         npc.hurtAt = at();
         if (npc.hp > 0) return;
         npc.dyingAt = at();
         soundWhen(npcType == FEI ? "cry_fei" : "cry", at() + REACT_MS);
+        long was = landing;
+        Scene before = scene();
+        landing = npc.dyingAt + DIE_MS;
         npcFalls();
+        unveil(before, landing);
+        landing = was;
         // an escort lost on the way is held against the hero a little
         if (npcEscort) people[npcType].liking -= people[npcType].liking / 3;
         npcEscort = false;

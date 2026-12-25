@@ -194,6 +194,44 @@ public final class Monster {
         firstMoveRandom = (kind.flags & 0x1000000) != 0;
     }
 
+    /** How it looked before something that is not seen to have happened yet (Game.unveil). */
+    static final class Look {
+        final Monster who;
+        final int x, y, hp;
+        final boolean disguised, asleep;
+        final long hurtAt, dyingAt;
+        long until;
+
+        Look(Monster m) {
+            who = m;
+            x = m.x;
+            y = m.y;
+            hp = m.hp;
+            disguised = m.disguised;
+            asleep = m.sleeping();
+            hurtAt = m.hurtAt;
+            dyingAt = m.dyingAt;
+        }
+
+        boolean differs() { return x != who.x || y != who.y || hp != who.hp || disguised != who.disguised || asleep != who.sleeping(); }
+    }
+
+    private final List<Look> looks = new ArrayList<>();
+
+    void keepShowing(Look l) {
+        int i = 0;
+        while (i < looks.size() && looks.get(i).until <= l.until) i++;
+        looks.add(i, l);
+    }
+
+    /** How it is still to be shown, or null for as it is. */
+    Look look(long clock) {
+        while (!looks.isEmpty() && looks.get(0).until <= clock) looks.remove(0);
+        return looks.isEmpty() ? null : looks.get(0);
+    }
+
+    void showNow() { looks.clear(); }
+
     /** Flutters about at random and attacks only now and then (bats, Phantom, Specter). */
     public boolean erratic() { return (kind.flags & 0x80) != 0; }
     /** Never leaves its cell (Venus Flytrap). */

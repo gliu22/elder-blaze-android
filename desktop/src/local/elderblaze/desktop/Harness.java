@@ -1837,6 +1837,313 @@ public final class Harness implements Platform {
      * The thrown thing's flight (0x40d020), what the potions that give a monster nothing do (0x41e831, 0x41e80d),
      * who a throw wakes (0x41eb63, 0x4050b0), and the silence when a monster's state ends (0x426431).
      */
+    /** Whether the monster is still seen just as it was: there, on its tile, awake or asleep as before, and nobody new. */
+    private static boolean asBefore(Game g, Monster m, int x, int y, boolean asleep) {
+        if (!g.shownThere(m) || g.shownAt(m)[0] != x || g.shownAt(m)[1] != y || g.shownAsleep(m) != asleep) return false;
+        for (Monster o : g.monsters()) if (o != m && g.shownThere(o)) return false;
+        return true;
+    }
+
+    /** Runs to `until`, counting the moments before it at which something already showed. */
+    private static int early(Game g, Monster m, int x, int y, boolean asleep, long until, int lines) {
+        int early = 0;
+        while (g.clock() < until) {
+            if (!asBefore(g, m, x, y, asleep) || g.recentMessages().size() > lines) early++;
+            g.tick(10);
+        }
+        return early;
+    }
+
+    /**
+     * Nothing is seen to change before its cause has played: the original shows the picture to its end and only then
+     * works out what it did. Staffs, spells, the companion's lights, knives, blows, thieves and what the dead leave.
+     */
+    /**
+     * Everybody walks alone: a person met in the dungeon is let wander for a long time on many floors, and has to
+     * keep reaching what it makes for. One that goes round a fire, a sign or a corner for ever shows up here.
+     */
+    private static void walkAloneChecks(String[] args) throws Exception {
+        int[] types = {Game.BAIAN, Game.FEI, Game.TAMER, Game.WINO, Game.WANDERER};
+        int walks = 0, stuck = 0, still = 0, goals = 0;
+        String first = "";
+        for (int seed = 0; seed < 120; seed++) {
+            Game g = new Game(new Harness(new File(args[0])), seed);
+            g.tap(320, 245);
+            g.goToFloor(1 + seed % 24);
+            g.clearMonsters();
+            Dungeon d = g.dungeon();
+            java.util.Random r = new java.util.Random(seed);
+            int x, y;
+            do {
+                x = r.nextInt(Dungeon.SIZE);
+                y = r.nextInt(Dungeon.SIZE);
+            } while (!d.walkable(x, y) || d.region(x, y) < 100 || (x == g.playerX() && y == g.playerY()));
+            g.putAdventurer(types[seed / 24], x, y);
+            g.setWanted(false);
+            Monster n = g.adventurer();
+            walks++;
+            int since = 0, tx = -9, ty = -9, stood = 0;
+            for (int t = 0; t < 1000; t++) {
+                int ox = n.x, oy = n.y;
+                g.letAdventurerAct();
+                if (g.adventurer() != n) break;
+                stood = n.x == ox && n.y == oy ? stood + 1 : 0;
+                if (n.targetX != tx || n.targetY != ty) {
+                    tx = n.targetX;
+                    ty = n.targetY;
+                    since = 0;
+                    goals++;
+                } else {
+                    since++;
+                }
+                if (stood == 30) {
+                    still++;
+                    break;
+                }
+                if (since == 250) {
+                    stuck++;
+                    if (first.isEmpty()) first = ", first: seed " + seed + " at " + n.x + "," + n.y + " for " + tx + "," + ty;
+                    break;
+                }
+            }
+        }
+        check(stuck == 0 && still == 0 && goals > walks * 10, "people left to walk alone for 1000 turns keep getting where they are going: "
+                + walks + " walks, " + goals + " goals, " + stuck + " went round in circles, " + still + " stood still" + first);
+        // (a passage with no cell of its own takes another's mouths; the few joined only to others like it have none, as in the original)
+        int wall = 0, mouths = 0, none = 0;
+        for (long seed = 1; seed <= 1000; seed++) {
+            Dungeon d = new Dungeon(seed);
+            for (int p = 0; p < d.passageCount(); p++) {
+                int[] e = d.passageEnds(p);
+                mouths += 2;
+                int bad = (d.walkable(e[0], e[1]) ? 0 : 1) + (d.walkable(e[2], e[3]) ? 0 : 1);
+                if (bad == 0) continue;
+                if (cellIn(d, p)) wall += bad;
+                else none += bad;
+            }
+        }
+        check(wall == 0 && none < mouths / 100, "the mouths of a passage are cells one can stand on: " + wall + " of " + mouths
+                + " in a wall, and " + none + " more of passages that have no floor of their own");
+    }
+
+    private static boolean cellIn(Dungeon d, int region) {
+        for (int x = 0; x < Dungeon.SIZE; x++)
+            for (int y = 0; y < Dungeon.SIZE; y++) if (d.region(x, y) == region && d.walkable(x, y)) return true;
+        return false;
+    }
+
+    private static void causeFirstChecks(String[] args, File out) throws Exception {
+        int[] waved = new int[13], thrown = new int[13];
+        int early = 0, wrong = 0, sets = 0, changed = 0, gone = 0, slept = 0;
+        for (int staff = 0; staff < 13; staff++) {
+            for (long seed = 9800; seed < 9804; seed++) {
+                for (int way = 0; way < 2; way++) {
+                    Game g = plain(args, seed);
+                    g.leaveSquire(); // nobody to make small talk while the lines are counted
+                    Monster m = setTarget(g, 18, 3);
+                    if (m == null) continue;
+                    m.maxHp = m.hp = 500;
+                    m.asleep = staff != 6;
+                    int x = m.x, y = m.y;
+                    boolean asleep = m.asleep;
+                    Item.Thing it = g.giveItem(Item.FIRST_STAFF + staff);
+                    it.charges = 5;
+                    int lines = g.recentMessages().size();
+                    long land;
+                    if (way == 0) {
+                        g.useItem(g.pack().indexOf(it));
+                        lines = g.recentMessages().size();
+                        g.target(x, y);
+                        land = g.clock() + (8 + 6 + 8) * 50;
+                        // an adventurer about may call out at any time
+                        if (g.adventurer() != null) lines = 99;
+                    } else {
+                        g.throwItem(g.pack().indexOf(it));
+                        land = g.clock() + (6 + 8) * 50;
+                        // the line that it is thrown is said at once
+                        lines = 99;
+                    }
+                    boolean replaced = !g.monsters().contains(m), moved = m.x != x || m.y != y, asleepNow = m.sleeping();
+                    sets++;
+                    int e = early(g, m, x, y, asleep, land - 60, lines);
+                    if (e > 0) {
+                        early++;
+                        (way == 0 ? waved : thrown)[staff]++;
+                    }
+                    for (int i = 0; i < 10; i++) g.tick(10);
+                    if (g.clock() < land + 700 && replaced) {
+                        boolean seen = !g.shownThere(m) && g.monsters().size() == 1 && g.shownThere(g.monsters().get(0));
+                        if (seen) changed++;
+                        else wrong++;
+                    } else if (moved) {
+                        if (g.shownAt(m)[0] == m.x && g.shownAt(m)[1] == m.y) gone++;
+                        else wrong++;
+                    } else if (staff == 6 && asleepNow) {
+                        if (g.shownAsleep(m)) slept++;
+                        else wrong++;
+                    }
+                }
+            }
+        }
+        check(sets > 60 && early == 0 && wrong == 0 && changed >= 3 && gone >= 3 && slept >= 3,
+                "staffs: a monster looks as it did until the staff's light has struck it, then the change shows: " + early + " of " + sets + " early (waved "
+                        + java.util.Arrays.toString(waved) + ", thrown " + java.util.Arrays.toString(thrown) + "), " + changed + " changed, " + gone + " sent away, " + slept + " asleep, " + wrong + " wrong after");
+
+        // the transforming staff frame by frame, to look at
+        Harness sh = new Harness(new File(args[0]));
+        Game s = new Game(sh, 9801);
+        s.tap(320, 245);
+        s.clearMonsters();
+        settleReady(s);
+        Monster sm = setTarget(s, 18, 3);
+        if (sm != null) {
+            Item.Thing it = s.giveItem(Item.FIRST_STAFF + 4);
+            it.charges = 5;
+            s.useItem(s.pack().indexOf(it));
+            s.target(sm.x, sm.y);
+            long from = s.clock();
+            int n = 0;
+            for (int at : new int[]{200, 550, 900, 1050, 1200}) {
+                while (s.clock() < from + at) s.tick(10);
+                sh.save(s, out, "90-transform-" + n++ + ".png");
+            }
+        }
+
+        // an adventurer sent away, and one beaten by a bolt: it stands until then, and what it carried falls after it has fallen
+        int sent = 0, sentEarly = 0, beaten = 0, dropEarly = 0;
+        for (long seed = 9810; seed < 9818; seed++) {
+            Game g = facing(args, seed, Game.BAIAN, 3);
+            if (g == null) continue;
+            Monster foe = g.adventurer();
+            int x = foe.x, y = foe.y;
+            Item.Thing it = g.giveItem(Item.FIRST_STAFF);
+            it.charges = 5;
+            g.useItem(g.pack().indexOf(it));
+            g.target(x, y);
+            long land = g.clock() + 22 * 50;
+            if (foe.x != x || foe.y != y) {
+                sent++;
+                if (early(g, foe, x, y, false, land - 60, 99) > 0) sentEarly++;
+            }
+            g = facing(args, seed, Game.BAIAN, 3);
+            foe = g.adventurer();
+            foe.hp = 1;
+            it = g.giveItem(Item.FIRST_STAFF + 3);
+            it.charges = 5;
+            java.util.List<Item.Thing> before = new java.util.ArrayList<>(g.lyingItems());
+            g.useItem(g.pack().indexOf(it));
+            g.target(foe.x, foe.y);
+            land = g.clock() + 22 * 50;
+            if (foe.dyingAt < 0) continue;
+            beaten++;
+            boolean soon = foe.dyingAt < land - 1;
+            while (g.clock() < land + 580) {
+                for (Item.Thing t : g.lyingItems()) if (!before.contains(t) && g.thingShown(t)) soon = true;
+                g.tick(10);
+            }
+            if (soon) dropEarly++;
+        }
+        check(sent >= 3 && sentEarly == 0 && beaten >= 4 && dropEarly == 0, "staffs at an adventurer: gone (" + sent + ", " + sentEarly
+                + " early) or fallen (" + beaten + ", " + dropEarly + " early) only when the light has struck");
+
+        // the wizard's sleep, and the companion's lights
+        int put = 0, putEarly = 0, lights = 0, lightEarly = 0, healed = 0, healEarly = 0;
+        for (long seed = 9820; seed < 9830; seed++) {
+            Game w = classGame(args, seed, Game.WIZARD, null);
+            w.addExp(1300);
+            settleReady(w);
+            Monster m = setTarget(w, 19, 3);
+            if (m != null) {
+                m.maxHp = m.hp = 300;
+                m.asleep = false;
+                w.chooseSpell(0);
+                long from = w.clock();
+                w.rangedAt(m.x, m.y);
+                if (m.sleeping()) {
+                    put++;
+                    if (early(w, m, m.x, m.y, false, from + 340, 99) > 0) putEarly++;
+                    for (int i = 0; i < 12; i++) w.tick(10);
+                    if (!w.shownAsleep(m)) putEarly++;
+                }
+            }
+            for (int ability = 13; ability < 15; ability++) {
+                Game g = plain(args, seed);
+                m = setTarget(g, 18, 3);
+                if (m == null || !g.squireAlive()) continue;
+                m.asleep = false;
+                int x = m.x, y = m.y, dist = Math.max(Math.abs(x - g.squire().x), Math.abs(y - g.squire().y));
+                g.mateCastAt(ability, m);
+                lights++;
+                if (early(g, m, x, y, false, g.clock() + (2 * dist + 8) * 50 - 30, g.recentMessages().size()) > 0) lightEarly++;
+            }
+            Game g = plain(args, seed);
+            if (!g.squireAlive()) continue;
+            g.setCh(20);
+            int shown = g.shownCh();
+            g.mateCastAt(6, null);
+            if (g.ch() > 20) {
+                healed++;
+                if (g.shownCh() != shown) healEarly++;
+                for (int i = 0; i < 60; i++) g.tick(16);
+                if (g.shownCh() != g.ch()) healEarly++;
+            }
+        }
+        check(put >= 6 && putEarly == 0, "the wizard's sleep spell: the sleeper's mark comes when the spell has played (" + put + " put to sleep, " + putEarly + " wrong)");
+        check(lights >= 10 && lightEarly == 0 && healed >= 3 && healEarly == 0, "the companion's lights: what they do shows when they arrive (" + lights + " at monsters, "
+                + lightEarly + " early; " + healed + " at the hero, " + healEarly + " wrong)");
+
+        // a kill: the blow, the fall, and only then the experience and what it leaves
+        int kills = 0, killEarly = 0;
+        for (long seed = 9840; seed < 9860; seed++) {
+            Game g = plain(args, seed);
+            Monster m = setTarget(g, 40, 1);
+            if (m == null) continue;
+            m.hp = 1;
+            Item.Thing it = g.giveItem(68);
+            m.carried = new Item.Thing(it.kind);
+            int level = g.level();
+            java.util.List<Item.Thing> before = new java.util.ArrayList<>(g.lyingItems());
+            long from = g.clock();
+            g.walkTo(m.x, m.y);
+            for (int i = 0; i < 40 && m.dyingAt < 0; i++) g.tick(10);
+            if (m.dyingAt < 0 || g.level() == level) continue;
+            kills++;
+            boolean soon = m.dyingAt - from < 150;
+            while (g.clock() < m.dyingAt + 580) {
+                if (g.shownLevel() != level) soon = true;
+                for (Item.Thing t : g.lyingItems()) if (!before.contains(t) && g.thingShown(t)) soon = true;
+                g.tick(10);
+            }
+            for (int i = 0; i < 6; i++) g.tick(10);
+            if (g.shownLevel() != g.level()) soon = true;
+            for (Item.Thing t : g.lyingItems()) if (!g.thingShown(t)) soon = true;
+            if (soon) killEarly++;
+        }
+        check(kills >= 8 && killEarly == 0, "a kill: the level and what the monster leaves show after it has fallen (" + kills + " kills, " + killEarly + " wrong)");
+
+        // a thief is still beside the hero while its hand is out, and gone after
+        int thefts = 0, theftEarly = 0;
+        for (long seed = 1; seed <= 12; seed++) {
+            Game g = arena(args, seed, 11, 1, null);
+            if (g == null) continue;
+            g.addGold(5000);
+            Monster m = g.monsters().get(0);
+            int x = m.x, y = m.y;
+            for (int i = 0; i < 4000 && g.gold() >= 5000; i++) {
+                x = m.x;
+                y = m.y;
+                if (g.ready()) g.search();
+                if (g.gold() >= 5000) g.tick(10);
+            }
+            if (g.gold() >= 5000 || (m.x == x && m.y == y)) continue;
+            thefts++;
+            long seen = m.attackedAt + 400;
+            if (g.clock() < seen - 100 && Math.max(Math.abs(g.shownAt(m)[0] - g.playerX()), Math.abs(g.shownAt(m)[1] - g.playerY())) > 1) theftEarly++;
+            while (g.clock() < seen + 30) g.tick(10);
+            if (g.shownAt(m)[0] != m.x || g.shownAt(m)[1] != m.y) theftEarly++;
+        }
+        check(thefts >= 6 && theftEarly == 0, "a thief vanishes with the gold after its hand has gone out, not before (" + thefts + " thefts, " + theftEarly + " wrong)");
+    }
     static void flightChecks(String[] args) {
         // a heal potion: no hit points, but it counts as struck; a level potion does not
         int heals = 0, same = 0, freed = 0, woke = 0, sleptOn = 0, levels = 0, undisturbed = 0, rocks = 0, rockSlept = 0, flew = 0, landed = 0;
@@ -4654,11 +4961,12 @@ public final class Harness implements Platform {
                 g.tick(16);
                 used = h.sounds.contains("se99");
             }
-            int lit = 0, still = 0;
+            int lit = 0, still = 0, full = 0;
             boolean waits = used && !g.ready();
             for (int i = 0; i < 200 && used && g.dungeon().holyX >= 0; i++) {
                 if (g.shotsShown() == 1) lit++;
                 if (g.dungeon().tile[cx][cy] == Dungeon.HOLY_FIRST + 4) still++;
+                if (revive == 0 && g.shownHp() >= g.heroMaxHp()) full++;
                 if (i == 14) h.save(g, out, "35-holy-light-" + revive + ".png");
                 g.tick(16);
             }
@@ -4669,6 +4977,7 @@ public final class Harness implements Platform {
             }
             for (int i = 0; i < 60; i++) g.tick(16);
             h.save(g, out, "35-holy-after-" + revive + ".png");
+            check(full <= 1 && (revive == 1 || g.shownHp() == g.heroMaxHp()), "a holy circle: the panel shows what it gave when the light has gone (" + full + " moments early)");
             g.setHp(3);
             h.sounds.clear();
             int[] off = {cx, cy};
@@ -6606,8 +6915,8 @@ public final class Harness implements Platform {
     }
 
     /** The groups of checks that need nothing from each other. SHARE deals them out when they run in parts. */
-    private static final int GROUPS = 50;
-    private static final int[] SHARE = {2, 2, 2, 1, 4, 1, 1, 0, 3, 1, 1, 0, 4, 1, 2, 0, 0, 4, 1, 2, 3, 2, 2, 4, 3, 4, 2, 2, 1, 3, 4, 3, 0, 1, 1, 3, 4, 0, 0, 2, 3, 4, 4, 3, 3, 0, 1, 3, 2, 1};
+    private static final int GROUPS = 52;
+    private static final int[] SHARE = {2, 2, 2, 1, 4, 1, 1, 0, 3, 1, 1, 0, 4, 1, 2, 0, 0, 4, 1, 2, 3, 2, 2, 4, 3, 4, 2, 2, 1, 3, 4, 3, 0, 1, 1, 3, 4, 0, 0, 2, 3, 4, 4, 3, 3, 0, 1, 3, 2, 1, 0, 2};
 
     private static void group(int i, String[] args, File out) throws Exception {
         long began = System.currentTimeMillis();
@@ -6662,6 +6971,8 @@ public final class Harness implements Platform {
             case 47: stickChecks(args, out); break;
             case 48: aimStickChecks(args, out); break;
             case 49: partnerFoeChecks(args, out); break;
+            case 50: causeFirstChecks(args, out); break;
+            case 51: walkAloneChecks(args); break;
             default: break;
         }
         if (System.getenv("HARNESS_TIMES") != null) System.out.println("TIME  group " + i + " " + (System.currentTimeMillis() - began) + " ms");
