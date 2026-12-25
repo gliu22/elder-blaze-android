@@ -9071,11 +9071,15 @@ public final class Game {
         return t;
     }
 
-    /** Coming home alive: what the companion swallowed and what the hero is wearing go into the stock, mended (0x432d00). */
-    private void keepForNextTime() {
+    /**
+     * The end of an adventure (0x433012): what a living companion swallowed goes into the stock, whether or not the
+     * hero lives (0x433023 asks only for the companion's HP); what the hero is wearing only when the hero lives too
+     * (0x43305e). Gear is mended.
+     */
+    private void keepForNextTime(boolean heroAlive) {
         List<Item.Thing> home = new ArrayList<>();
         if (squireAlive()) home.addAll(mate.bag);
-        for (Item.Thing t : pack) if (worn(t)) home.add(t);
+        if (heroAlive) for (Item.Thing t : pack) if (worn(t)) home.add(t);
         for (Item.Thing t : home) {
             if (stock.size() >= STOCK_SIZE) break;
             if (t.kind.equipment()) t.durability = 100;
@@ -9331,7 +9335,7 @@ public final class Game {
         // the next companion's points are the depth this adventure reached, and its rows start empty again
         matePool = matePoolFull = Math.min(99, d);
         mate.b0 = mate.b1 = mate.b2 = 0;
-        if (how != RUN_DEAD) keepForNextTime();
+        keepForNextTime(how != RUN_DEAD);
         taking.clear();
         // how the six think of the hero after an adventure (0x432fa5): charm and depth both count
         for (Person one : people) {

@@ -5322,8 +5322,39 @@ public final class Harness implements Platform {
         for (int i = 0; i < 140; i++) kg3.tick(16);
         kg3.tap(320, 200);
         check(kept && took && remembered && kg3.showingResult() && kg3.stock().size() == 2,
-                "coming home keeps what the hero wears and the companion swallowed, mended; one is taken on the next adventure; a death adds nothing: "
+                "coming home keeps what the hero wears and the companion swallowed, mended; one is taken on the next adventure; a death with nothing swallowed adds nothing: "
                         + kg2.stock().size() + " left in stock");
+
+        // the hero falls: what a living companion swallowed is kept all the same (0x433023, no question about the
+        // hero there), what the hero wore is not (0x43305e); with the companion gone nothing is
+        String fell2 = "";
+        for (int alone = 0; alone < 2; alone++) {
+            Harness kh4 = new Harness(new File(args[0]));
+            Game kg4 = new Game(kh4, 12);
+            kg4.tap(320, 245);
+            kg4.clearMonsters();
+            Item.Thing sunk = kg4.giveItem(9);
+            sunk.durability = 30;
+            kg4.give(kg4.pack().indexOf(sunk));
+            settleReady(kg4);
+            boolean inside = kg4.mate().bag.contains(sunk);
+            if (alone == 1) kg4.leaveSquire();
+            for (int t = 0; t < 400 && kg4.inDungeon(); t++) {
+                kg4.clearMonsters();
+                kg4.setFullness(0);
+                kg4.setHp(1);
+                kg4.search();
+                for (int i2 = 0; i2 < 4; i2++) kg4.tick(16);
+            }
+            for (int i2 = 0; i2 < 800 && !kg4.showingResult(); i2++) kg4.tick(16);
+            Harness kh5 = new Harness(new File(args[0]));
+            kh5.meta = kh4.meta;
+            Game kg5 = new Game(kh5, 13);
+            boolean right = alone == 1 ? kg5.stock().isEmpty()
+                    : kg5.stock().size() == 1 && kg5.stock().get(0).kind.id == 9 && kg5.stock().get(0).durability == 100;
+            if (!inside || !kg4.showingResult() || !right) fell2 += (alone == 1 ? " companion gone: " : " companion alive: ") + inside + " " + kg4.showingResult() + " " + kg5.stock().size() + " kept";
+        }
+        check(fell2.isEmpty(), "when the hero falls, what a living companion swallowed is still there next time, and nothing else" + fell2);
 
         // holy circles
         int holy = 0, floors = 0, healed = 0;
