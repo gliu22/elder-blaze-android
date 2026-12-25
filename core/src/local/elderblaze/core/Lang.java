@@ -831,7 +831,7 @@ public final class Lang {
         {"%s is now level %d.", "%s@{j6c892,8}%d@{j6c882,10}", "%s升到等級%d了。"},
         {"%s changes shape!", "%s@{j6b00e,18}", "%s@{z6c642,14}"},
         {"%s learns %s!", "%sは「%s」@{j6c53a,10}", "%s學會了「%s」！"},
-        {"Give", "与える", "給予"},
+        {"Feed squire", "食わす", "@{z6ca54,8}"},
         {"%s eats the %s!", "%s@{j6f74a,14}", "%s吃了%s！"},
         {"%s swallows the %s!", "%s@{j6f6fa,18}", "%s吞下了%s！"},
         {"%s cannot swallow any more!", "%sはもう@{j6f71c,14}", "%s已經吞不下了！"},

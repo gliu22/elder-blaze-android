@@ -57,15 +57,16 @@ public final class Harness implements Platform {
 
     private int shade = 1;
 
-    @Override public void setShade(int level) { shade = Math.max(0, Math.min(15, level)); }
+    @Override public void setShade(int level) { shade = level == GHOST ? GHOST : Math.max(0, Math.min(15, level)); }
 
     /** A darkened copy of a picture, made once per level (the device does this with a colour filter). */
     private BufferedImage shaded(String name) {
         if (shade == 1) return image(name);
         BufferedImage src = image(name);
         return images.computeIfAbsent(name + "#" + shade, n -> {
-            float k = SHADE_SCALE[shade], o = SHADE_OFFSET[shade];
-            java.awt.image.RescaleOp op = new java.awt.image.RescaleOp(new float[]{k, k, k, 1f}, new float[]{o, o, o, 0}, null);
+            boolean ghost = shade == GHOST;
+            float k = ghost ? 0 : SHADE_SCALE[shade], o = ghost ? GHOST_GREY : SHADE_OFFSET[shade];
+            java.awt.image.RescaleOp op = new java.awt.image.RescaleOp(new float[]{k, k, k, ghost ? 0.5f : 1f}, new float[]{o, o, o, 0}, null);
             BufferedImage argb = new BufferedImage(src.getWidth(), src.getHeight(), BufferedImage.TYPE_INT_ARGB);
             argb.getGraphics().drawImage(src, 0, 0, null);
             return op.filter(argb, null);
@@ -1858,6 +1859,154 @@ public final class Harness implements Platform {
      * Nothing is seen to change before its cause has played: the original shows the picture to its end and only then
      * works out what it did. Staffs, spells, the companion's lights, knives, blows, thieves and what the dead leave.
      */
+    /** The scene round the middle of the screen (the hero stands there), without the panels: what a state changes. */
+    private static int[] round(Harness h, Game g) {
+        h.g.setColor(Color.BLACK);
+        h.g.fillRect(0, 0, Game.W, Game.H);
+        g.render();
+        int[] all = new int[140 * 110];
+        for (int i = 0; i < all.length; i++) all[i] = h.frame.getRGB((250 + i % 140) * ZOOM, (140 + i / 140) * ZOOM);
+        return all;
+    }
+
+    private static int bluer(int[] a, int[] b) {
+        int n = 0;
+        for (int i = 0; i < a.length; i++) {
+            int r = a[i] >> 16 & 255, gr = a[i] >> 8 & 255, bl = a[i] & 255;
+            if (a[i] != b[i] && bl > r + 40 && bl >= gr) n++;
+        }
+        return n;
+    }
+
+    private static int differ(int[] a, int[] b) {
+        int n = 0;
+        for (int i = 0; i < a.length; i++) if (a[i] != b[i]) n++;
+        return n;
+    }
+
+    /** Every state the original shows on a figure shows here: on the hero in every class, the companion, an adventurer and monsters. */
+    private static void stateLooksChecks(String[] args, File out) throws Exception {
+        int hero = 0, heroes = 0;
+        String bad = "";
+        for (int c = 0; c < 5; c++) {
+            for (int s = 0; s < 7; s++) {
+                Harness h = new Harness(new File(args[0]));
+                Game g = new Game(h, 60 + c);
+                g.tap(320, 245);
+                g.clearMonsters();
+                g.leaveSquire();
+                g.setClass(c);
+                settleReady(g);
+                int[] before = round(h, g);
+                if (s == 0) g.freezeHero(5);
+                if (s == 1) g.paralyseHero(5);
+                if (s == 2) g.sleepHero(5);
+                if (s == 3) g.ironHero(5);
+                if (s == 4) g.confuseHero(5);
+                if (s == 5) g.goInvisible(5);
+                int[] now = round(h, g);
+                int blue = bluer(now, before), all = differ(now, before);
+                boolean ok = s < 4 ? blue > 250 : s == 6 ? all == 0 : all > 250 && blue < all / 2;
+                heroes++;
+                if (ok) hero++;
+                else bad += " class " + c + " state " + s + ": " + blue + " blue of " + all;
+                if (c == 1) h.save(g, out, "91-looks-hero-" + s + ".png");
+            }
+        }
+        check(hero == heroes, "the hero frozen, paralysed, asleep or in irons is a blue figure; confused it sways, unseen it is glass, and well again as ever: "
+                + hero + " of " + heroes + bad);
+
+        // the companion and an adventurer beside the hero, and a monster asleep or confused
+        int others = 0;
+        bad = "";
+        for (int s = 0; s < 9; s++) {
+            Harness h = new Harness(new File(args[0]));
+            Game g = new Game(h, 71);
+            g.tap(320, 245);
+            g.clearMonsters();
+            settleReady(g);
+            Monster m = null;
+            if (s >= 4) {
+                g.leaveSquire();
+                m = setTarget(g, 18, 1);
+                if (s >= 6) {
+                    int x = m.x, y = m.y;
+                    g.clearMonsters();
+                    g.putAdventurer(Game.BAIAN, x, y);
+                    g.pinAdventurer(true);
+                } else {
+                    m.asleep = false;
+                }
+            }
+            for (int i = 0; i < 30; i++) g.tick(16);
+            int[] before = round(h, g);
+            if (s == 0) g.setMateState(local.elderblaze.core.Companion.FROZEN, 5);
+            if (s == 1) g.setMateState(local.elderblaze.core.Companion.ASLEEP, 5);
+            if (s == 2) g.setMateState(local.elderblaze.core.Companion.CONFUSED, 5);
+            if (s == 3) g.setMateState(local.elderblaze.core.Companion.UNSEEN, 5);
+            if (s == 4) m.asleep = true;
+            if (s == 5) m.confused = true;
+            if (s == 6) g.dazeAdventurer(true, false, 5);
+            if (s == 7) g.dazeAdventurer(true, true, 5);
+            if (s == 8) g.dazeAdventurer(false, false, 5);
+            // the first Z is tiny; the second picture of a mark is there after four ticks
+            int[] now = round(h, g);
+            int blue = bluer(now, before), all = differ(now, before);
+            boolean ok = s <= 1 || s == 6 || s == 7 ? blue > 150 : all > 5 && blue < 150;
+            if (ok) others++;
+            else bad += " case " + s + ": " + blue + " blue of " + all;
+            h.save(g, out, "92-looks-other-" + s + ".png");
+        }
+        check(others == 9, "the companion, an adventurer and monsters show their states too: " + others + " of 9" + bad);
+
+        // a real Ice Monster: the blue comes when its blow has landed, not before, and goes when the hero can move again
+        int frozen = 0, early = 0, thawed = 0;
+        for (long seed = 1; seed < 60 && frozen < 8; seed++) {
+            Game g = plain(args, 4100 + seed);
+            g.leaveSquire();
+            Monster m = setTarget(g, 8, 1);
+            if (m == null) continue;
+            m.asleep = false;
+            m.maxHp = m.hp = 500;
+            for (int t = 0; t < 12 && !g.statusName().equals("frozen") && g.inDungeon(); t++) {
+                settleReady(g);
+                g.setHp(90);
+                g.search();
+                if (!g.statusName().equals("frozen")) continue;
+                frozen++;
+                if (g.heroLooks() != 0) early++;
+                g.clearMonsters();
+                boolean blue = false;
+                int late = 0;
+                for (int i = 0; i < 3000 && g.inDungeon() && (g.statusName().equals("frozen") || i - late < 60); i++) {
+                    if (g.statusName().equals("frozen")) late = i;
+                    if ((g.heroLooks() & Game.LOOKS_FROZEN) != 0) blue = true;
+                    g.tick(16);
+                }
+                if (blue && g.heroLooks() == 0) thawed++;
+                else System.out.println("  seed " + seed + " blue " + blue + " then " + g.heroLooks() + " " + g.statusName() + " " + g.inDungeon());
+            }
+        }
+        check(frozen >= 5 && early == 0 && thawed == frozen, "an Ice Monster's blow: the hero turns to ice when it has landed and is itself again after: "
+                + thawed + " of " + frozen + ", " + early + " too early");
+
+        // a weapon given to the companion by touch alone: item window, its row, the last command
+        Harness h = new Harness(new File(args[0]));
+        Game g = new Game(h, 71);
+        g.tap(320, 245);
+        g.clearMonsters();
+        settleReady(g);
+        Item.Thing sword = g.giveItem(1);
+        int row = g.pack().indexOf(sword);
+        on(g, "item");
+        on(g, "row" + row);
+        h.save(g, out, "93-feed-weapon.png");
+        on(g, "cmd" + (g.menuSize() - 1));
+        settleReady(g);
+        check(!g.pack().contains(sword) && g.mate().bag.contains(sword), "a spare weapon goes to the companion by touch: item, its row, the last command");
+        h.save(g, out, "94-fed-weapon.png");
+    }
+
     /**
      * Everybody walks alone: a person met in the dungeon is let wander for a long time on many floors, and has to
      * keep reaching what it makes for. One that goes round a fire, a sign or a corner for ever shows up here.
@@ -6915,8 +7064,8 @@ public final class Harness implements Platform {
     }
 
     /** The groups of checks that need nothing from each other. SHARE deals them out when they run in parts. */
-    private static final int GROUPS = 52;
-    private static final int[] SHARE = {2, 2, 2, 1, 4, 1, 1, 0, 3, 1, 1, 0, 4, 1, 2, 0, 0, 4, 1, 2, 3, 2, 2, 4, 3, 4, 2, 2, 1, 3, 4, 3, 0, 1, 1, 3, 4, 0, 0, 2, 3, 4, 4, 3, 3, 0, 1, 3, 2, 1, 0, 2};
+    private static final int GROUPS = 53;
+    private static final int[] SHARE = {2, 2, 2, 1, 4, 1, 1, 0, 3, 1, 1, 0, 4, 1, 2, 0, 0, 4, 1, 2, 3, 2, 2, 4, 3, 4, 2, 2, 1, 3, 4, 3, 0, 1, 1, 3, 4, 0, 0, 2, 3, 4, 4, 3, 3, 0, 1, 3, 2, 1, 0, 2, 1};
 
     private static void group(int i, String[] args, File out) throws Exception {
         long began = System.currentTimeMillis();
@@ -6973,6 +7122,7 @@ public final class Harness implements Platform {
             case 49: partnerFoeChecks(args, out); break;
             case 50: causeFirstChecks(args, out); break;
             case 51: walkAloneChecks(args); break;
+            case 52: stateLooksChecks(args, out); break;
             default: break;
         }
         if (System.getenv("HARNESS_TIMES") != null) System.out.println("TIME  group " + i + " " + (System.currentTimeMillis() - began) + " ms");

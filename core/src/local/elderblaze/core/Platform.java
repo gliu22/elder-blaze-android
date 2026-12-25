@@ -50,6 +50,13 @@ public interface Platform {
      */
     void setShade(int level);
 
+    /**
+     * The one shade that is not a darkness: what is drawn shows only as a pale glass shape. The original turns each
+     * pixel behind an unseen person to grey 106 + 8 * its step in its ramp (table 0x493d0c, ramp made at 0x44415a);
+     * half of what is there and half of grey 212 comes to the same.
+     */
+    int GHOST = 16, GHOST_GREY = 212;
+
     /** Draw only inside this rectangle until unclip (the original's clipped blits, as for the companion's portrait). */
     void clip(int x, int y, int w, int h);
 

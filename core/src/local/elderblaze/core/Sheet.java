@@ -88,6 +88,27 @@ public final class Sheet {
                 cx - frameW[frame] / 2 + inX[frame], cy - frameH[frame] / 2 + inY[frame], w[frame], h[frame]);
     }
 
+    /**
+     * As drawCentred, but each row pushed aside along a wave that runs up the figure: the hero confused (0x44cf80 with
+     * the table made at 0x44bd75: 15 * cos(2.8 + 0.05 * n) for row n past the phase). Rows pushed alike go together.
+     */
+    public void drawCentredWavy(Platform p, int frame, int cx, int cy, int phase) {
+        if (frame < 0 || frame >= w.length || w[frame] == 0 || h[frame] == 0) return;
+        if (atX == null) {
+            drawCentred(p, frame, cx, cy);
+            return;
+        }
+        int left = cx - frameW[frame] / 2 + inX[frame], top = cy - frameH[frame] / 2 + inY[frame];
+        for (int y = 0, from = 0; y < h[frame]; y = from) {
+            int push = wave(phase + inY[frame] + y);
+            while (from < h[frame] && wave(phase + inY[frame] + from) == push) from++;
+            p.drawImage(name, atX[frame] * scale, (atY[frame] + y) * scale, w[frame] * scale, (from - y) * scale,
+                    left + push, top + y, w[frame], from - y);
+        }
+    }
+
+    private static int wave(int row) { return (int) (15 * Math.cos(2.8 + 0.05 * row)); }
+
     /** As drawCentred, but narrower by a factor about the centre, the height kept: a monster dying (0x44af4d). */
     public void drawCentredSquashed(Platform p, int frame, int cx, int cy, float factor) {
         if (frame < 0 || frame >= w.length || w[frame] == 0 || h[frame] == 0 || factor <= 0) return;

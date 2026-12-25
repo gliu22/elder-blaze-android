@@ -79,7 +79,7 @@ public final class Game {
 
     /** The numbers of the two panels as they stood. */
     private static final class Panel {
-        int level, hng, ch, maxHp, badge, mateLevel, mateCh, mateCond, mateMax;
+        int level, hng, ch, maxHp, badge, mateLevel, mateCh, mateCond, mateMax, heroLooks, mateLooks, npcLooks;
         String mark = "", mateMark = "";
         boolean mateAlive, npcHostile;
         long until;
@@ -87,7 +87,8 @@ public final class Game {
         boolean same(Panel o) {
             return level == o.level && hng == o.hng && ch == o.ch && maxHp == o.maxHp && badge == o.badge && mateLevel == o.mateLevel
                     && mateCh == o.mateCh && mateCond == o.mateCond && mateMax == o.mateMax && mark.equals(o.mark)
-                    && mateMark.equals(o.mateMark) && mateAlive == o.mateAlive && npcHostile == o.npcHostile;
+                    && mateMark.equals(o.mateMark) && mateAlive == o.mateAlive && npcHostile == o.npcHostile
+                    && heroLooks == o.heroLooks && mateLooks == o.mateLooks && npcLooks == o.npcLooks;
         }
     }
 
@@ -124,7 +125,84 @@ public final class Game {
         n.mateMark = mateMark();
         n.mateMax = squire == null ? 1 : squire.maxHp;
         n.npcHostile = npcHostile;
+        n.heroLooks = looksHero();
+        n.mateLooks = looksMate();
+        n.npcLooks = looksNpc();
         return n;
+    }
+
+    // How a state shows on a person (0x44b234..0x44b496). One who is paralysed, frozen, asleep or in a leg trap (flags
+    // 0x445) is a still blue figure, the frozen in the hurt pose, whatever else happens to it; asleep with little Zs
+    // beside it. Otherwise one unseen is a shape of glass (0x8000), and one confused sways like water if it is the hero
+    // and has stars going round its head if it is anybody else (0x2). A flytrap's hold (0x200) does not show.
+    public static final int LOOKS_STILL = 1, LOOKS_FROZEN = 2, LOOKS_ASLEEP = 4, LOOKS_GLASS = 8, LOOKS_DIZZY = 16;
+
+    private int looksHero() {
+        return status == ST_FROZEN ? LOOKS_STILL | LOOKS_FROZEN : status == ST_ASLEEP ? LOOKS_STILL | LOOKS_ASLEEP
+                : status == ST_PARALYSED || legTrap ? LOOKS_STILL : status == ST_INVISIBLE ? LOOKS_GLASS : status == ST_CONFUSED ? LOOKS_DIZZY : 0;
+    }
+
+    private int looksMate() {
+        int f = mate.flags;
+        return (f & Companion.FROZEN) != 0 ? LOOKS_STILL | LOOKS_FROZEN : (f & Companion.ASLEEP) != 0 ? LOOKS_STILL | LOOKS_ASLEEP
+                : (f & Companion.PARALYSED) != 0 ? LOOKS_STILL : (f & Companion.UNSEEN) != 0 ? LOOKS_GLASS : (f & Companion.CONFUSED) != 0 ? LOOKS_DIZZY : 0;
+    }
+
+    private int looksNpc() { return npcStill ? npcSleeping ? LOOKS_STILL | LOOKS_ASLEEP : LOOKS_STILL : npcDazedTurns ? LOOKS_DIZZY : 0; }
+
+    /** Test hooks: how the hero, the companion and the adventurer are shown now. */
+    public int heroLooks() { return heroLooksNow(); }
+    public int mateLooks() { return squire == null ? 0 : looksOf(squire); }
+    public int adventurerLooks() { return npc == null ? 0 : looksOf(npc); }
+
+    /** The original finishes a step or a blow before the state is on; here the step may still be on its way. */
+    private int heroLooksNow() {
+        int l = panelShown().heroLooks;
+        return walking || attacking() ? l & ~(LOOKS_STILL | LOOKS_FROZEN | LOOKS_ASLEEP) : l;
+    }
+
+    private int looksOf(Monster m) {
+        if (m.dyingAt >= 0) return 0;
+        int l = m == squire ? panelShown().mateLooks : m == npc ? panelShown().npcLooks : 0;
+        boolean busy = clock - m.movedAt < STEP_MS || clock >= m.attackedAt && clock - m.attackedAt < ATTACK_MS;
+        return busy ? l & ~(LOOKS_STILL | LOOKS_FROZEN | LOOKS_ASLEEP) : l;
+    }
+
+    private final java.util.Map<String, Sheet> stillSheets = new java.util.HashMap<>();
+    private Sheet marks;
+
+    /** A person in the scene, as its state shows it; (sx, sy) is the middle of its tile and `lit` the shade it stands in. */
+    private void drawPerson(Sheet sheet, int frame, int facing, int looks, boolean isHero, int sx, int sy, int lit) {
+        int x = sx + CENTRE_X, y = sy + CENTRE_Y;
+        if ((looks & LOOKS_STILL) != 0) {
+            // the blue takes the place of the darkness (one table or the other)
+            p.setShade(1);
+            stillSheet(sheet).drawCentred(p, (facing & 7) + ((looks & LOOKS_FROZEN) != 0 ? 8 : 0), x, y);
+            if ((looks & LOOKS_ASLEEP) != 0) mark(0, 12, sx - 2, sy - 64);
+        } else if ((looks & LOOKS_GLASS) != 0) {
+            p.setShade(Platform.GHOST);
+            sheet.drawCentred(p, frame, x, y);
+        } else if ((looks & LOOKS_DIZZY) != 0 && isHero) {
+            sheet.drawCentredWavy(p, frame, x, y, (int) (clock / 12 % 376));
+        } else {
+            sheet.drawCentred(p, frame, x, y);
+            if ((looks & LOOKS_DIZZY) != 0) mark(3, 6, sx - 16, sy - 52);
+        }
+        p.setShade(lit);
+    }
+
+    private Sheet stillSheet(Sheet sheet) {
+        String name = "STILL_" + sheet.name;
+        Sheet still = stillSheets.get(name);
+        if (still == null) stillSheets.put(name, still = new Sheet(p, name));
+        return still;
+    }
+
+    /** One of EF_NM's three-picture marks, `round` ticks for all three: Zs from 0 (0x44b2a3), stars from 3 (0x44b453). */
+    private void mark(int first, int round, int x, int y) {
+        if (marks == null) marks = new Sheet(p, "EF_NM");
+        p.setShade(1);
+        marks.draw(p, first + (int) (clock / FRAME_MS % round) / (round / 3), x, y);
     }
 
     /** The panels as they are to be shown now. */
@@ -651,6 +729,8 @@ public final class Game {
     public Item.Thing weapon() { return weapon; }
     public Monster squire() { return squire; }
     public Companion mate() { return mate; }
+    /** Test hook: how many commands the open item offers. */
+    public int menuSize() { return menu.size(); }
     public int matePoints() { return matePool; }
     public String tileSet() { return tiles.name; }
     public List<Monster.Kind> floorKinds() { return Collections.unmodifiableList(floorKinds); }
@@ -6003,6 +6083,14 @@ public final class Game {
     public int heroFacing() { return facing; }
     public int heroStepFrame() { return walking ? heroFrame() % FRAMES_PER_DIR : -1; }
     public void confuseHero(int turns) { timed(ST_CONFUSED, turns); }
+    public void freezeHero(int turns) { timed(ST_FROZEN, turns); }
+    public void paralyseHero(int turns) { timed(ST_PARALYSED, turns); }
+    public void dazeAdventurer(boolean still, boolean asleep, int turns) {
+        npcStill = still;
+        npcSleeping = still && asleep;
+        npcDazedTurns = !still;
+        npcDazed = turns;
+    }
     public void ironHero(int turns) {
         status = ST_NORMAL;
         legTrap = true;
@@ -10551,7 +10639,7 @@ public final class Game {
                     deathSheet.drawCentred(p, frame, sx + CENTRE_X, sy + CENTRE_Y);
                     continue;
                 }
-                heroSheet().drawCentred(p, heroFrame(), sx + CENTRE_X, sy + CENTRE_Y);
+                drawPerson(heroSheet(), heroFrame(), facing, heroLooksNow(), true, sx, sy, 1);
             } else {
                 Monster m = s.monster;
                 if (m.invisible && !canSeeInvisible() && m.dyingAt < 0) continue;
@@ -10567,11 +10655,13 @@ public final class Game {
                     int step = (int) Math.min(4, (clock - m.dyingAt - REACT_MS) / FRAME_MS);
                     look.drawCentredSquashed(p, monsterFrame(m), sx + CENTRE_X, sy + CENTRE_Y, 0.8f - 0.175f * step);
                 } else {
-                    look.drawCentred(p, monsterFrame(m), sx + CENTRE_X, sy + CENTRE_Y);
+                    drawPerson(look, monsterFrame(m), m.facing, looksOf(m), false, sx, sy,
+                            s.look != null ? shadeAt(s.look.x, s.look.y) : shadeAt(m.x, m.y));
                 }
-                // my own mark, not the original's: a Z that bobs over a monster that is asleep
-                if (m != squire && m != npc && m.dyingAt < 0 && (s.look != null ? s.look.asleep : m.sleeping())) {
-                    p.drawText("Z", sx + 16, sy - FOOT_Y - 6 - (int) ((clock / 500) % 2) * 3, 13, 0xFFB8D8FF);
+                // the original's marks beside a monster asleep (0x44b068) or confused (0x44b0d7)
+                if (m != squire && m != npc && m.dyingAt < 0) {
+                    if (s.look != null ? s.look.asleep : m.sleeping()) mark(0, 12, sx - 8, sy - 60);
+                    if (s.look != null ? s.look.confused : m.confused) mark(3, 6, sx - 16, sy - 60);
                 }
                 // hit points bar: full for an untouched monster of its level
                 int max = Math.max(1, m.maxHp);
@@ -11279,11 +11369,14 @@ public final class Game {
         }
         if (x == px && y == py) {
             p.setShade(1);
-            heroSheet().drawCentred(p, heroFrame(), sx + CENTRE_X, sy + CENTRE_Y);
+            // here one who cannot act stands in its own colours, on the first frame of its walk (0x44bb3d)
+            heroSheet().drawCentred(p, (heroLooksNow() & LOOKS_STILL) != 0 ? facing * FRAMES_PER_DIR : heroFrame(), sx + CENTRE_X, sy + CENTRE_Y);
             p.setShade(shade[x][y]);
         }
-        if (npc != null && npc.dyingAt < 0 && npc.x == x && npc.y == y) npcSheet.drawCentred(p, monsterFrame(npc), sx + CENTRE_X, sy + CENTRE_Y);
-        if (dx == 0 && dy == 0) mateSheet().drawCentred(p, monsterFrame(squire), sx + CENTRE_X, sy + CENTRE_Y);
+        if (npc != null && npc.dyingAt < 0 && npc.x == x && npc.y == y)
+            npcSheet.drawCentred(p, (looksOf(npc) & LOOKS_STILL) != 0 ? npc.facing * FRAMES_PER_DIR : monsterFrame(npc), sx + CENTRE_X, sy + CENTRE_Y);
+        // the companion itself is blue here too, but no other state shows (0x44bbd9)
+        if (dx == 0 && dy == 0) drawPerson(mateSheet(), monsterFrame(squire), squire.facing, looksOf(squire) & (LOOKS_STILL | LOOKS_FROZEN), false, sx, sy, shade[x][y]);
     }
 
     /** Left, top, width and height of the list of what the companion has eaten. */

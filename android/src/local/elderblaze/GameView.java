@@ -205,10 +205,14 @@ public final class GameView extends View implements Platform, SoundPool.OnLoadCo
         if (smooth) imagePaint.setFilterBitmap(false);
     }
 
-    private final android.graphics.ColorFilter[] shades = new android.graphics.ColorFilter[16];
+    private final android.graphics.ColorFilter[] shades = new android.graphics.ColorFilter[GHOST + 1];
 
     @Override public void setShade(int level) {
-        int l = Math.max(0, Math.min(15, level));
+        int l = level == GHOST ? GHOST : Math.max(0, Math.min(15, level));
+        if (l == GHOST && shades[l] == null) {
+            shades[l] = new android.graphics.ColorMatrixColorFilter(new float[]{
+                    0, 0, 0, 0, GHOST_GREY, 0, 0, 0, 0, GHOST_GREY, 0, 0, 0, 0, GHOST_GREY, 0, 0, 0, 0.5f, 0});
+        }
         if (l == 1) {
             imagePaint.setColorFilter(null);
             return;

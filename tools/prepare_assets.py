@@ -264,7 +264,15 @@ def write_plain(v8, src, img, name):
     print(name, len(frames), 'frames')
 
 
-def write_trimmed(v8, src, img, name, lut, source=None):
+def write_still(v8, src, img, name, lut):
+    """How a person looks who cannot act (0x44b23b): the first standing frame of each direction, then the first hurt
+    frame of each, which is for the frozen; every colour goes to the same step of the blue ramp (table 0x493a0c)."""
+    blue = [lut[0x30 + (i & 15)] for i in range(256)]
+    write_trimmed(v8, src, img, 'STILL_' + name, blue, source=name,
+                  pick=[64 + 8 * d for d in range(8)] + [192 + 8 * d for d in range(8)])
+
+
+def write_trimmed(v8, src, img, name, lut, source=None, pick=None):
     """A character sheet packed tight: every frame is cut down to its own
     drawn area and the pieces are laid out in rows. The .txt lists, for each
     frame, where its piece is in the picture and where it sat in the frame."""
@@ -274,6 +282,8 @@ def write_trimmed(v8, src, img, name, lut, source=None):
             and os.path.getmtime(png_path) > max(os.path.getmtime(v8_path), os.path.getmtime(__file__)):
         return
     frames = [(w, h, bytes(pix), bytes(mask)) for w, h, pix, mask in v8.read_v8(v8_path)]
+    if pick:
+        frames = [frames[i] for i in pick]
     boxes = []
     for w, h, pix, mask in frames:
         x0 = y0 = 1 << 30
@@ -389,6 +399,11 @@ def main():
     # the other adventurers: rival, merchant, scholar, magician, wanderer, shopkeeper
     for n in range(6):
         write_trimmed(v8, src, img, 'N00%d' % n, lut)
+    # the same people paralysed, frozen, asleep or in a leg trap
+    for name in HERO_SHEETS + ['SQU00%d' % n for n in range(5)] + ['N00%d' % n for n in range(6)]:
+        write_still(v8, src, img, name, lut)
+    # small marks beside a figure: 0-2 asleep, 3-5 confused
+    write_plain(v8, src, img, 'EF_NM')
 
     shutil.copyfile(os.path.join(src, 'decoded', 'rx2', 'TITLE_00.png'), os.path.join(img, 'title.png'))
     shutil.copyfile(os.path.join(src, 'decoded', 'rx2', 'CREDIT_00.png'), os.path.join(img, 'credit.png'))

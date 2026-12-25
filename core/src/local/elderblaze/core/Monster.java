@@ -198,7 +198,7 @@ public final class Monster {
     static final class Look {
         final Monster who;
         final int x, y, hp;
-        final boolean disguised, asleep;
+        final boolean disguised, asleep, confused;
         final long hurtAt, dyingAt;
         long until;
 
@@ -209,11 +209,12 @@ public final class Monster {
             hp = m.hp;
             disguised = m.disguised;
             asleep = m.sleeping();
+            confused = m.confused;
             hurtAt = m.hurtAt;
             dyingAt = m.dyingAt;
         }
 
-        boolean differs() { return x != who.x || y != who.y || hp != who.hp || disguised != who.disguised || asleep != who.sleeping(); }
+        boolean differs() { return x != who.x || y != who.y || hp != who.hp || disguised != who.disguised || asleep != who.sleeping() || confused != who.confused; }
     }
 
     private final List<Look> looks = new ArrayList<>();
