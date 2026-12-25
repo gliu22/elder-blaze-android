@@ -6599,6 +6599,7 @@ public final class Game {
     private void maybeAdventurer() {
         if (npcEscort && npc != null && npc.dyingAt < 0 && !heroWanted) {
             // an escort comes along to every new floor, beside the hero; no one else turns up (0x428258)
+            npcForgetsWay();
             for (int d = 0; d < 8; d++) {
                 int x = px + Dungeon.DX[d], y = py + Dungeon.DY[d];
                 if (!map.walkable(x, y) || squireAt(x, y) || monsterAt(x, y) != null) continue;
@@ -6679,6 +6680,12 @@ public final class Game {
         npcInt = mate.intl();
         npcWait = 0;
         npcSheet = new Sheet(p, "N00" + type);
+        npcForgetsWay();
+    }
+
+    private void npcForgetsWay() {
+        java.util.Arrays.fill(npcBeen, 0);
+        npcWalked = npcSure = 0;
     }
 
     private void npcStep(int dir) {
@@ -6706,8 +6713,12 @@ public final class Game {
         }
     }
 
-    /** The adventurer heads for a cell: straight, the cell its waypoint, or by the route builder (0x428640). */
-    private void npcToward(int tx, int ty, boolean straight) {
+    /**
+     * The adventurer heads for a cell: straight, the cell its waypoint, or by the route builder (0x428640). With the
+     * hero for goal, ahead is the way the planner takes the goal to be bound: the adventurer's own facing when it
+     * comes for the hero (0x42875c), the hero's for an escort (0x428e4c). For a thing or a monster it is -1.
+     */
+    private void npcToward(int tx, int ty, boolean straight, int ahead) {
         npc.targetX = tx;
         npc.targetY = ty;
         if (straight) {
@@ -6716,8 +6727,9 @@ public final class Game {
         } else {
             npc.wayX = npc.x;
             npc.wayY = npc.y;
-            route(npc, tx, ty, facing);
+            route(npc, tx, ty, ahead & 7);
         }
+        if (ahead >= 0 && npcCircles(tx, ty) && npcShortest(tx, ty)) return;
         npcGo();
     }
 
@@ -6739,19 +6751,40 @@ public final class Game {
         } else {
             npcLost++;
         }
-        if (npcLost >= PATIENCE && far > 1) {
-            boolean[][] taken = new boolean[Dungeon.SIZE][Dungeon.SIZE];
-            taken[px][py] = true;
-            if (squire != null && squire.dyingAt < 0) taken[squire.x][squire.y] = true;
-            for (Monster m : monsters) if (m.dyingAt < 0) taken[m.x][m.y] = true;
-            List<Integer> way = map.path(npc.x, npc.y, npc.wayX, npc.wayY, taken);
-            if (!way.isEmpty() && occupant(npc.x + Dungeon.DX[way.get(0)], npc.y + Dungeon.DY[way.get(0)]) == 0) {
-                npcStep(way.get(0));
-                return;
-            }
-        }
+        if (npcLost >= PATIENCE && far > 1 && npcShortest(npc.wayX, npc.wayY)) return;
         npcActs(routeStep(npc, MOVER_ADVENTURER, npc.x, npc.y, npc.wayX, npc.wayY));
     }
+
+    /** One step of the shortest way to a cell, round whoever stands in it; false when there is none. */
+    private boolean npcShortest(int tx, int ty) {
+        boolean[][] taken = new boolean[Dungeon.SIZE][Dungeon.SIZE];
+        taken[px][py] = true;
+        if (squire != null && squire.dyingAt < 0) taken[squire.x][squire.y] = true;
+        for (Monster m : monsters) if (m.dyingAt < 0) taken[m.x][m.y] = true;
+        List<Integer> way = map.path(npc.x, npc.y, tx, ty, taken);
+        if (way.isEmpty() || occupant(npc.x + Dungeon.DX[way.get(0)], npc.y + Dungeon.DY[way.get(0)]) != 0) return false;
+        npcStep(way.get(0));
+        return true;
+    }
+
+    /**
+     * Whether somebody on the way to the hero goes round in circles: back on a cell it left within the last LOOP turns
+     * and no nearer than it was there. The original's planner can swing between two waypoints for ever (its own code
+     * never arrives on 9 of 120 floors); from here on it takes the shortest way until it should have arrived. Ours.
+     */
+    private boolean npcCircles(int tx, int ty) {
+        int cell = npc.x * Dungeon.SIZE + npc.y, far = map.path(npc.x, npc.y, tx, ty).size();
+        int ago = ++npcWalked - npcBeen[cell];
+        if (npcSure > 0) npcSure--;
+        else if (npcBeen[cell] > 0 && ago > 1 && ago <= LOOP && far >= npcBeenFar[cell]) npcSure = far + 5;
+        npcBeen[cell] = npcWalked;
+        npcBeenFar[cell] = far;
+        return npcSure > 0;
+    }
+
+    private static final int LOOP = 100;
+    private final int[] npcBeen = new int[Dungeon.SIZE * Dungeon.SIZE], npcBeenFar = new int[Dungeon.SIZE * Dungeon.SIZE];
+    private int npcWalked, npcSure;
 
     private static final int PATIENCE = 12;
     private int npcLegX = -1, npcLegY = -1, npcNearest, npcLost;
@@ -6786,7 +6819,8 @@ public final class Game {
             npc.targetY = npc.wayY = npc.y;
         }
         if (npc.x != npc.targetX || npc.y != npc.targetY) {
-            if (npc.x == npc.wayX && npc.y == npc.wayY) route(npc, npc.targetX, npc.targetY, facing);
+            // bound the way it last went itself (0x428ee6 passes its own +0x120)
+            if (npc.x == npc.wayX && npc.y == npc.wayY) route(npc, npc.targetX, npc.targetY, npc.facing & 7);
             npcSettle();
             npcGo();
             return;
@@ -6806,7 +6840,7 @@ public final class Game {
                         if (cx == npc.x && cy == npc.y) continue;
                         // a full pack leaves it lying: walking to it would only lead back and forth (ours)
                         if (t.kind.category != Item.GOLD && npcPack.size() >= PACK_SIZE) continue;
-                        npcToward(cx, cy, true);
+                        npcToward(cx, cy, true, -1);
                         return;
                     }
                 }
@@ -6997,7 +7031,7 @@ public final class Game {
                 landing = -1;
                 blowSaying = false;
             } else {
-                npcToward(px, py, false);
+                npcToward(px, py, false, npc.facing);
             }
             return;
         }
@@ -7008,7 +7042,7 @@ public final class Game {
             if (anyMarked()) {
                 Monster beside = weakestBeside();
                 if (beside != null) npcStrikes(beside);
-                else npcToward(px, py, false);
+                else npcToward(px, py, false, npc.facing);
                 return;
             }
             closeRescue();
@@ -7044,7 +7078,7 @@ public final class Game {
                     for (int cy = py - k; cy <= py + k; cy++) {
                         Monster m = monsterAt(cx, cy);
                         if (m == null || m.disguised) continue;
-                        npcToward(cx, cy, true);
+                        npcToward(cx, cy, true, -1);
                         return;
                     }
                 }
@@ -7058,7 +7092,7 @@ public final class Game {
                 bx = px;
                 by = py;
             }
-            if (npc.x != bx || npc.y != by) npcToward(bx, by, Math.abs(px - npc.x) < 8 && Math.abs(py - npc.y) < 8);
+            if (npc.x != bx || npc.y != by) npcToward(bx, by, Math.abs(px - npc.x) < 8 && Math.abs(py - npc.y) < 8, facing);
             return;
         }
         // one that has called out stands facing the hero until they come or it gives up (0x429a50)
@@ -13267,6 +13301,7 @@ public final class Game {
     /** Test hooks: every monster blow a critical; put the hero on a tile. */
     private boolean forceCritical;
     public void setForceCritical(boolean on) { forceCritical = on; }
+    public void lookTo(int d) { facing = d; }
     public void placeHero(int x, int y) {
         stopWalking();
         px = x;

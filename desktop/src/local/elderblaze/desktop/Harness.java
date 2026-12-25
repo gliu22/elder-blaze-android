@@ -2075,6 +2075,86 @@ public final class Harness implements Platform {
                 + " in a wall, and " + none + " more of passages that have no floor of their own");
     }
 
+    /** Somebody after the hero, or in their company, finds the way to them on any floor, and by their own facing. */
+    private static void findHeroChecks(String[] args) throws Exception {
+        int walks = 0, lost = 0, slow = 0, turned = 0;
+        String first = "";
+        for (int seed = 1; seed <= 100; seed++) {
+            Game g = new Game(new Harness(new File(args[0])), seed);
+            g.tap(320, 245);
+            g.goToFloor(1 + seed % 25);
+            g.clearMonsters();
+            g.leaveSquire();
+            Dungeon d = g.dungeon();
+            java.util.Random r = new java.util.Random(seed);
+            for (int k = 0; k < 4; k++) {
+                int[] c = new int[4];
+                for (int i = 0; i < 4; i += 2) {
+                    do {
+                        c[i] = r.nextInt(Dungeon.SIZE);
+                        c[i + 1] = r.nextInt(Dungeon.SIZE);
+                    } while (!d.walkable(c[i], c[i + 1]));
+                }
+                int need = d.path(c[0], c[1], c[2], c[3]).size();
+                if (need < 5) continue;
+                g.placeHero(c[2], c[3]);
+                g.clearMonsters();
+                g.putAdventurer(k % 2 == 0 ? Game.BAIAN : Game.WANDERER, c[0], c[1]);
+                g.angerAdventurer();
+                Monster n = g.adventurer();
+                walks++;
+                int t = 0;
+                while (t < 4 * need + 100 && Math.max(Math.abs(n.x - c[2]), Math.abs(n.y - c[3])) > 1) {
+                    g.setHp(90);
+                    g.letAdventurerAct();
+                    t++;
+                }
+                if (t == 4 * need + 100) {
+                    lost++;
+                    if (first.isEmpty()) first = ", first: seed " + seed + " " + java.util.Arrays.toString(c);
+                } else if (t > 3 * need + 20) slow++;
+            }
+        }
+        check(walks > 300 && lost == 0 && slow < walks / 20, "somebody after the hero finds the way to them on every floor: "
+                + walks + " walks, " + lost + " never arrived, " + slow + " took very long" + first);
+        // the first steps toward a hero in a passage do not hang on where the hero looks (0x42875c)
+        int asked = 0;
+        for (int seed = 1; seed <= 60; seed++) {
+            String was = null;
+            for (int look = 0; look < 8; look += 2) {
+                Game g = new Game(new Harness(new File(args[0])), seed);
+                g.tap(320, 245);
+                g.goToFloor(1 + seed % 25);
+                g.clearMonsters();
+                g.leaveSquire();
+                Dungeon d = g.dungeon();
+                java.util.Random r = new java.util.Random(seed);
+                int x, y, hx, hy;
+                do {
+                    x = r.nextInt(Dungeon.SIZE);
+                    y = r.nextInt(Dungeon.SIZE);
+                } while (!d.walkable(x, y) || d.region(x, y) < 100);
+                do {
+                    hx = r.nextInt(Dungeon.SIZE);
+                    hy = r.nextInt(Dungeon.SIZE);
+                } while (!d.walkable(hx, hy) || d.region(hx, hy) >= 100 || d.region(hx, hy) < 0);
+                g.placeHero(hx, hy);
+                g.lookTo(look);
+                g.clearMonsters();
+                g.putAdventurer(Game.BAIAN, x, y);
+                g.angerAdventurer();
+                g.letAdventurerAct();
+                String now = g.adventurer().wayX + "," + g.adventurer().wayY;
+                if (was == null) was = now;
+                else {
+                    asked++;
+                    if (!was.equals(now)) turned++;
+                }
+            }
+        }
+        check(asked == 180 && turned == 0, "which way somebody takes to the hero does not hang on where the hero looks: " + turned + " of " + asked + " changed");
+    }
+
     private static boolean cellIn(Dungeon d, int region) {
         for (int x = 0; x < Dungeon.SIZE; x++)
             for (int y = 0; y < Dungeon.SIZE; y++) if (d.region(x, y) == region && d.walkable(x, y)) return true;
@@ -7152,7 +7232,7 @@ public final class Harness implements Platform {
             case 48: aimStickChecks(args, out); break;
             case 49: partnerFoeChecks(args, out); break;
             case 50: causeFirstChecks(args, out); break;
-            case 51: walkAloneChecks(args); break;
+            case 51: walkAloneChecks(args); findHeroChecks(args); break;
             case 52: stateLooksChecks(args, out); break;
             default: break;
         }
