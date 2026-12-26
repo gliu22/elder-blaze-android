@@ -7515,7 +7515,7 @@ public class Harness implements Platform {
         g.tap(320, 278);
         check(out && g.inDungeon() && g.playerX() == x && g.playerY() == y, "the menu goes back to the title at once and CONTINUE takes the game up again");
         // the title's list: four lines, the last of them QUIT
-        boolean words = Lang.MENU_ITEMS[0].length == 5;
+        boolean words = Lang.MENU_ITEMS[0].length == 6;
         for (String[] row : Lang.MENU_ITEMS) for (String one : row) words &= !one.contains("Save") && !one.contains("セーブ") && !one.contains("存檔");
         g = new Game(h = new Harness(new File(args[0])), 5333);
         for (int py = 215; py < 232; py++) g.tap(320, py);
@@ -7524,9 +7524,178 @@ public class Harness implements Platform {
         check(words && above && h.quit, "the title has four lines, the last of them QUIT, and the menu has no save");
     }
 
+    /** A code through the menu, the way a player gives it; what the game says to it. */
+    private static String code(Game g, Harness h, String text) {
+        settleReady(g);
+        h.asked = null;
+        menu(g, "code");
+        if (h.asked == null) return "the box did not open";
+        g.textEntered(text);
+        for (int i = 0; i < 400 && !g.codeDone(); i++) g.tick(16);
+        return last(g);
+    }
+
+    private static String last(Game g) {
+        List<String> all = g.recentMessages();
+        return all.isEmpty() ? "" : all.get(all.size() - 1);
+    }
+
+    private static Game codeGame(Harness h, int seed) {
+        Game g = new Game(h, seed);
+        g.tap(320, 245);
+        g.setLanguage(Lang.ZH);
+        g.clearMonsters();
+        return g;
+    }
+
+    /** The codes the original does not have: each does what it says, says so, and is harmless in the wrong place. */
+    private static void ownCodeChecks(String[] args, File out) throws Exception {
+        Reader h = new Reader(new File(args[0]));
+        Game g = codeGame(h, 9200);
+        on(g, "menu");
+        h.save(g, out, "99-code-menu.png");
+        g.tap(5, 300);
+
+        // growing
+        String said = code(g, h, "up");
+        boolean up = g.level() == 2;
+        code(g, h, "LV12");
+        boolean lv = g.level() == 12 && g.exp() >= 0 && g.heroMaxHp() > 14;
+        code(g, h, "LV5");
+        lv &= g.level() == 12;
+        code(g, h, "LV29");
+        lv &= g.level() == 29;
+        String top = code(g, h, "UP");
+        code(g, h, "PET11");
+        check(up && lv && g.level() == 29 && g.mate().level == 11, "UP, LV and PET raise the hero and the companion, never lower them, and stop at 29: "
+                + up + lv + g.level() + " " + g.mate().level + said + top);
+
+        // form and skills come as they do from fighting
+        int forms = 0;
+        int[][] rows = {{8, 0, 0}, {0, 8, 0}, {0, 0, 8}, {2, 4, 4}};
+        for (int f = 0; f < 4; f++) {
+            Game q = codeGame(new Harness(new File(args[0])), 9210 + f);
+            q.mate().b0 = rows[f][0];
+            q.mate().b1 = rows[f][1];
+            q.mate().b2 = rows[f][2];
+            q.enterCode("PET11");
+            if (q.mate().form == f && Integer.bitCount(q.mate().abilities) == 5) forms++;
+        }
+        check(forms == 4, "PET11 gives each of the four forms its five skills: " + forms + " of 4");
+
+        // health, the companion's return
+        g.setHp(1);
+        g.setCh(3);
+        g.setFullness(10);
+        code(g, h, "HEAL");
+        boolean heal = g.heroHp() == g.heroMaxHp() && g.hunger() == 100;
+        code(g, h, "REVIVE");
+        boolean there = last(g).equals(Lang.CODE_LINES[21][2]);
+        g.leaveSquire();
+        boolean gone = !g.squireAlive();
+        code(g, h, "PET12");
+        gone &= last(g).equals(Lang.CODE_LINES[11][2]) && g.mate().level == 11;
+        code(g, h, "REVIVE");
+        h.save(g, out, "99-code-revive.png");
+        settleReady(g);
+        check(heal && there && gone && g.squireAlive(), "HEAL makes both well, REVIVE brings a lost companion back and nothing else: " + heal + there + gone + g.squireAlive());
+
+        // things
+        int gold = g.gold(), had = g.pack().size(), lay = g.lyingItems().size();
+        code(g, h, "GOLD");
+        code(g, h, "BREAD");
+        code(g, h, "DROP");
+        h.save(g, out, "99-code-drop.png");
+        int gear = 0;
+        for (int i = lay; i < g.lyingItems().size(); i++) if (g.lyingItems().get(i).kind.equipment() && !g.lyingItems().get(i).cursed) gear++;
+        check(g.gold() == gold + 10000 && g.pack().size() == had + 1 && gear == 3, "GOLD, BREAD and DROP: " + (g.gold() - gold) + " gold, " + (g.pack().size() - had) + " more in the pack, " + gear + " pieces of gear on the floor");
+        for (int i = 0; i < 40; i++) g.enterCode("BREAD");
+        check(g.pack().size() == 24, "BREAD stops when the pack is full: " + g.pack().size());
+
+        // the floor
+        Game m = codeGame(h, 9230);
+        code(m, h, "GO20");
+        boolean went = m.floor() == 20;
+        code(m, h, "MAP");
+        int missing = 0;
+        for (int x = 0; x < Dungeon.SIZE; x++) for (int y = 0; y < Dungeon.SIZE; y++) if (m.dungeon().walkable(x, y) && !m.seenAt(x, y)) missing++;
+        h.save(m, out, "99-code-map.png");
+        int before = m.monsters().size();
+        code(m, h, "KILL");
+        for (int i = 0; i < 300; i++) m.tick(16);
+        check(went && missing == 0 && before > 0 && m.monsters().isEmpty() && m.level() > 1, "GO20 goes there, MAP shows every tile, KILL empties the floor and counts as a win: "
+                + went + missing + " " + before + "->" + m.monsters().size() + " level " + m.level());
+        code(m, h, "GEAR");
+        code(m, h, "KNOW");
+        code(m, h, "GO61");
+        boolean bottom = m.floor() == 61;
+        int kings = m.monsters().size();
+        code(m, h, "GO62");
+        check(bottom && m.floor() == 61 && last(m).equals(Lang.CODE_LINES[0][2]), "GO stops at the bottom, 61: " + bottom + kings);
+
+        // the two that stay on: 400 turns among monsters and without food, over a restart, and off again
+        Harness k = new Harness(new File(args[0]));
+        int[] hurt = new int[2];
+        boolean kept = false, off = false;
+        for (int on = 0; on < 2; on++) {
+            Game q = codeGame(k, 9240);
+            if (on == 1) {
+                code(q, k, "GOD");
+                code(q, k, "FULL");
+                q.save();
+                q = new Game(k, 9241);
+                q.setLanguage(Lang.ZH);
+                q.tap(320, 278);
+                q.clearMonsters();
+                kept = q.codesOn() == 3;
+            }
+            q.setFullness(0);
+            for (int d = 0; d < 8; d++) {
+                int x = q.playerX() + Dungeon.DX[d], y = q.playerY() + Dungeon.DY[d];
+                if (q.dungeon().walkable(x, y)) q.putMonster(5, x, y);
+            }
+            for (int t = 0; t < 400 && q.inDungeon(); t++) {
+                q.searchKey();
+                for (int i = 0; i < 300 && !q.ready(); i++) q.tick(16);
+            }
+            hurt[on] = q.inDungeon() && q.heroHp() > 0 && (on == 0 || q.hunger() == 100) ? 0 : 1;
+            if (on == 1) {
+                q.enterCode("GOD");
+                q.enterCode("FULL");
+                off = q.codesOn() == 0;
+            }
+        }
+        check(hurt[0] == 1 && hurt[1] == 0 && kept && off, "GOD and FULL: starving among monsters the hero falls without them and never with them; they last over a restart and end when given again: "
+                + hurt[0] + hurt[1] + kept + off);
+
+        // before setting out, and nonsense
+        Game b = new Game(new Harness(new File(args[0])), 9250);
+        b.setLanguage(Lang.ZH);
+        b.openPreparation();
+        b.enterCode("B35");
+        boolean points = b.matePoints() == 35;
+        int refused = 0;
+        String[] inside = {"UP", "LV9", "PET5", "GO3", "HEAL", "REVIVE", "MAP", "KNOW", "KILL", "BREAD", "GEAR", "GOLD", "DROP"};
+        for (String one : inside) {
+            b.enterCode(one);
+            if (last(b).equals(Lang.CODE_LINES[3][2]) && b.level() == 1 && b.preparing()) refused++;
+        }
+        int unknown = 0;
+        String[] wrong = {"", " ", "B", "B100", "B-1", "LV", "LV0", "LV1", "LV30", "LV999999999999", "GO0", "GOD1", "HEAL2", "20B", "GO 5", "XYZ", "作弊", "UP3"};
+        for (String one : wrong) {
+            b.enterCode("B20");
+            b.enterCode(one);
+            if (last(b).equals(Lang.CODE_LINES[0][2]) && b.matePoints() == 20) unknown++;
+        }
+        int pool = m.matePoints();
+        code(m, h, "B50");
+        check(points && refused == inside.length && unknown == wrong.length && m.matePoints() == pool, "B35 before setting out, the dungeon's codes refused there, nonsense told so, B refused inside: "
+                + points + refused + " of " + inside.length + ", " + unknown + " of " + wrong.length);
+    }
+
     /** The groups of checks that need nothing from each other. SHARE deals them out when they run in parts. */
-    private static final int GROUPS = 55;
-    private static final int[] SHARE = {2, 2, 2, 1, 4, 1, 1, 0, 3, 1, 1, 0, 4, 1, 2, 0, 0, 4, 1, 2, 3, 2, 2, 4, 3, 4, 2, 2, 1, 3, 4, 3, 0, 1, 1, 3, 4, 0, 0, 2, 3, 4, 4, 3, 3, 0, 1, 3, 2, 1, 0, 2, 1, 1, 0};
+    private static final int GROUPS = 56;
+    private static final int[] SHARE = {2, 2, 2, 1, 4, 1, 1, 0, 3, 1, 1, 0, 4, 1, 2, 0, 0, 4, 1, 2, 3, 2, 2, 4, 3, 4, 2, 2, 1, 3, 4, 3, 0, 1, 1, 3, 4, 0, 0, 2, 3, 4, 4, 3, 3, 0, 1, 3, 2, 1, 0, 2, 1, 1, 0, 1};
 
     private static void group(int i, String[] args, File out) throws Exception {
         long began = System.currentTimeMillis();
@@ -7586,6 +7755,7 @@ public class Harness implements Platform {
             case 52: stateLooksChecks(args, out); break;
             case 53: newFloorChecks(args); keepChecks(args); break;
             case 54: stockInfoChecks(args, out); noviceAgainChecks(args, out); break;
+            case 55: ownCodeChecks(args, out); break;
             default: break;
         }
         if (System.getenv("HARNESS_TIMES") != null) System.out.println("TIME  group " + i + " " + (System.currentTimeMillis() - began) + " ms");

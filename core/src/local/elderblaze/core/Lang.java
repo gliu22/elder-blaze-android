@@ -1315,9 +1315,9 @@ public final class Lang {
     };
     /** The menu's entries; the game saves itself, so leaving asks nothing. */
     public static final String[][] MENU_ITEMS = {
-            {"Options", "Stick", "Help", "Back to the title", "Back to the game"},
-            {"オ@{j7c8a8,8}", "スティック", "ヘルプ", "@{j6b118,8}に戻る", "ゲームに戻る"},
-            {"設定", "搖桿", "說明", "回標題畫面", "回到遊戲"},
+            {"Options", "Stick", "Help", "Cheat code", "Back to the title", "Back to the game"},
+            {"オ@{j7c8a8,8}", "スティック", "ヘルプ", "裏技コード", "@{j6b118,8}に戻る", "ゲームに戻る"},
+            {"設定", "搖桿", "說明", "作弊碼", "回標題畫面", "回到遊戲"},
     };
 
     /** Small marks for a state with no picture of its own: tireless, sick, unseen, floating, trapped, fast, dead. */
@@ -1334,6 +1334,34 @@ public final class Lang {
     /** What sort of weapon it is (0x46c6e4..0x46c6f8, JP 0x467854..0x467868). */
     public static final String[][] HANDS = {{"One-handed %s", "Two-handed %s"}, {"片手%s", "両手%s"}, {"單手%s", "雙手%s"}};
     public static final String[][] WEAPON_SORTS = {{"sword", "axe", "bow"}, {"剣", "斧", "弓"}, {"劍", "斧", "弓"}};
+
+    /** What a cheat code did, in the order of Game's CODE_ numbers. Ours; the original's codes say nothing. */
+    public static final String[][] CODE_LINES = {
+            {"There is no such code.", "そのコード@{j74d4c,14}", "沒有這個作弊碼。"},
+            {"The class is open.", "職業が開@{j6c8ba,8}。", "職業已開放。"},
+            {"The companion has %d points to share out.", "@{j67ef9,12}@{j67ed2,10}%d@{j6c882,10}", "伙伴的點數變成%d了。"},
+            {"This code works only in the dungeon.", "このコードは迷宮の中でだけ使えます。", "這個作弊碼要在迷宮裡才能用。"},
+            {"This code works only before setting out.", "このコードは出発前にだけ使えます。", "這個作弊碼要在出發前才能用。"},
+            {"Nothing can hurt you now. Give the code again to end it.", "無敵@{j6c882,10}@{j6ab2b,8}入力すると元に戻る。", "無敵已開啟。再輸入一次就關閉。"},
+            {"You can be hurt again.", "無敵が解けた。", "無敵已關閉。"},
+            {"No more hunger or fatigue. Give the code again to end it.", "空腹も疲労も@{j6f6d6,10}。@{j6ab2b,8}入力すると元に戻る。", "不會餓也不會累了。再輸入一次就關閉。"},
+            {"Hunger and fatigue are back.", "空腹と疲労@{j6c802,14}", "飢餓和疲勞@{z707a8,10}"},
+            {"You and your companion are well again.", "ふたりとも@{j76d0e,8}。", "你和伙伴都@{z7c534,8}了。"},
+            {"You are level %d.", "レベル%d@{j6c882,10}", "你現在是%d級。"},
+            {"Your companion is not here.", "@{j67f7c,12}いない。", "伙伴不在身邊。"},
+            {"Your companion is level %d.", "@{j741ea,12}レベル%d@{j6c882,10}", "伙伴現在是%d級。"},
+            {"The whole floor is shown.", "この階のすべてが見えた。", "整層樓都看見了。"},
+            {"The monsters of this floor are gone.", "この@{j7bf18,14}@{j6c82e,10}", "這層的怪獸都倒下了。"},
+            {"Five loaves of bread.", "パンを５つ@{j77a18,12}", "得到５個麵包。"},
+            {"Your pack is full.", "荷@{j75d3a,12}だ。", "背包滿了。"},
+            {"What you wear is stronger by 5 and like new.", "装備が５強くなり、新品同様@{j6c882,10}", "裝備強化５，耐久也全滿了。"},
+            {"You wear nothing to strengthen.", "@{j7ccc2,8}装備がない。", "身上沒有可以強化的裝備。"},
+            {"10000 gold.", "１００００ゴールド@{j77a16,14}", "得到１００００金幣。"},
+            {"Your companion is back.", "@{j67f7c,12}復活した。", "伙伴復活了。"},
+            {"Your companion is alive.", "@{j741ea,12}生きている。", "伙伴還活著。"},
+            {"%d pieces of gear fall beside you.", "まわりに装備が%dつ落ちてきた。", "身邊掉下了%d件裝備。"},
+            {"There is no room beside you.", "まわりに空きがない。", "身邊沒有空位。"},
+    };
 
     public static String get(int lang, int id) { return TEXT[id][lang]; }
 }

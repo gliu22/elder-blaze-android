@@ -890,8 +890,7 @@ public final class Game {
         clock += ms;
         if (codeHoldAt >= 0 && state == PREP && clock - codeHoldAt >= 2000) {
             codeHoldAt = -1;
-            codeAsked = true;
-            p.askText(Lang.get(lang, Lang.CODE_ASK), "", 16);
+            askCode();
         }
         for (int i = soundsDue.size() - 1; i >= 0; i--) {
             if (clock >= (Long) soundsDue.get(i)[1]) sound((String) soundsDue.remove(i)[0]);
@@ -907,6 +906,11 @@ public final class Game {
             else if (clock - deathSaidAt >= 11000) finishRun(RUN_DEAD);
         }
         if (state != DUNGEON) return;
+        if (codeDue != null && !busy() && dieAt < 0 && fallAt < 0) {
+            String code = codeDue;
+            codeDue = null;
+            enterCode(code);
+        }
         if (dieAt >= 0 && clock >= dieAt) {
             dieAt = -1;
             die();
@@ -1784,6 +1788,11 @@ public final class Game {
             if (weapon != null && (weapon.kind.flags & 0x2000000) != 0) eaten *= 2;
             hng = Math.max(0, hng - eaten);
         }
+        if (neverTired) {
+            hng = 1000;
+            ch = 100;
+            mate.ch = 100;
+        }
         // the warnings (0x4319c4): each is said when the fullness stands in its band of six and it was not the
         // last one said; any fullness outside the bands forgets the last
         int stage = hng >= 300 && hng <= 305 ? 1 : hng >= 150 && hng <= 155 ? 2 : hng >= 20 && hng <= 25 ? 3 : hng == 0 ? 4 : 0;
@@ -1796,7 +1805,7 @@ public final class Game {
         hungerStage = stage;
         if (hng == 0) {
             if (turns % 10 == 0) say(Lang.get(lang, Lang.STARVING));
-            if (rr(0, 100) < 60) {
+            if (rr(0, 100) < 60 && !neverHurt) {
                 heroHp--;
                 if (heroHp <= 0) {
                     hurtBy = 200;
@@ -2113,6 +2122,7 @@ public final class Game {
     private void newHero() {
         // the seed of the scholar's words, new each adventure (0x48b780: the word stops working outside)
         wordSeed = rnd.nextInt();
+        codeDue = null;
         floor = 1;
         heroHp = heroMaxHp = START_HP[heroClass];
         level = 1;
@@ -4201,6 +4211,11 @@ public final class Game {
         while (level < MAX_LEVEL && exp >= EXP_FOR[level]) levelUp();
         if (!both) return;
         mate.exp += theirs;
+        mateGrows();
+    }
+
+    /** The companion's levels for the experience it has. */
+    private void mateGrows() {
         while (mate.level < Companion.MAX_LEVEL && mate.exp >= EXP_FOR[mate.level]) {
             mate.level++;
             int more = rr((mate.level + 3) / 5, mate.level / 3 + 2);
@@ -4965,6 +4980,7 @@ public final class Game {
 
     private void hurtHero(int damage, String text) {
         long at = at();
+        if (neverHurt) damage = 0;
         heroHp -= damage;
         if (at > clock) heroLoss.add(new long[]{at, damage});
         pop(px, py, damage, false, true, at);
@@ -5954,7 +5970,7 @@ public final class Game {
             if (heldBy.dyingAt >= 0 || !monsters.contains(heldBy) || !beside(heldBy.x, heldBy.y, px, py)) {
                 heldBy = null;
                 say(Lang.get(lang, Lang.FREED));
-            } else if (heroHp > 2) {
+            } else if (heroHp > 2 && !neverHurt) {
                 heroHp -= 2;
                 pop(px, py, 2, false, true, clock);
                 say(Lang.get(lang, Lang.DRAINING));
@@ -9273,6 +9289,7 @@ public final class Game {
     private void loadMeta() {
         ranking.clear();
         bestDepth = 0;
+        neverHurt = neverTired = false;
         String data = p.fetch(metaKey());
         if (data == null || !(data.startsWith("m1|") || data.startsWith("m2|"))) return;
         try {
@@ -9295,6 +9312,9 @@ public final class Game {
                         if (f.length > 16) {
                             heroName = unhex(f[15]);
                             squireName = unhex(f[16]);
+                            int on = f.length > 17 ? Integer.parseInt(f[17]) : 0;
+                            neverHurt = (on & 1) != 0;
+                            neverTired = (on & 2) != 0;
                         }
                         if (f.length > 14 && !f[14].isEmpty()) {
                             String[] k = f[14].split(",");
@@ -9355,7 +9375,10 @@ public final class Game {
         sb.append('|').append(title).append('|').append(adventures).append('|');
         for (int i = 0; i < 44; i++) sb.append(i == 0 ? "" : ",").append(kills[i]);
         // the names given on the name entry screen
-        return sb.append('|').append(hex(heroName)).append('|').append(hex(squireName)).toString();
+        sb.append('|').append(hex(heroName)).append('|').append(hex(squireName));
+        // the two codes that stay on, only when one is
+        if (neverHurt || neverTired) sb.append('|').append((neverHurt ? 1 : 0) + (neverTired ? 2 : 0));
+        return sb.toString();
     }
 
     private void saveMeta() {
@@ -11085,11 +11108,11 @@ public final class Game {
     // ----- the menu: options, the stick, help, back to the title -----
 
     private static final int MENU_WND = 21;
-    private static final int MENU_OPTION = 0, MENU_STICK = 1, MENU_HELP = 2, MENU_TITLE = 3, MENU_BACK = 4;
+    private static final int MENU_OPTION = 0, MENU_STICK = 1, MENU_HELP = 2, MENU_CODE = 3, MENU_TITLE = 4, MENU_BACK = 5;
 
     public boolean menuOpen() { return state == MENU_WND; }
 
-    private int[] menuButton(int i) { return new int[]{(vw - 200) / 2, 104 + 46 * i, 200, 38}; }
+    private int[] menuButton(int i) { return new int[]{(vw - 200) / 2, 82 + 46 * i, 200, 38}; }
 
     private void renderMenu() {
         p.fillRect(0, 0, vw, H, 0x70000000);
@@ -11120,6 +11143,7 @@ public final class Game {
                 letGo();
                 music("audio/eb01.mid");
             } else if (i == MENU_STICK) state = STICK_SET;
+            else if (i == MENU_CODE) askCode();
             else helpShown = true;
             return;
         }
@@ -11207,6 +11231,7 @@ public final class Game {
             case "menu": return middle(topButton());
             case "leave": return middle(menuButton(MENU_TITLE));
             case "option": return middle(menuButton(MENU_OPTION));
+            case "code": return middle(menuButton(MENU_CODE));
             case "squire": return new int[]{vw - 72, MATE_Y + 26};
             case "item": return new int[]{slotX(BAG) + 16, SLOT_Y + 16};
             case "help": return middle(menuButton(MENU_HELP));
@@ -11977,6 +12002,7 @@ public final class Game {
                 else if (what == 4) drop(row);
                 else if (what == 6) {
                     renaming = t;
+                    codeAsked = false;
                     p.askText(Lang.get(lang, Lang.RENAME_ASK), describe(t), 18);
                 } else give(row);
                 return;
@@ -12555,6 +12581,7 @@ public final class Game {
         title = 0;
         adventures = 0;
         java.util.Arrays.fill(kills, 0);
+        neverHurt = neverTired = false;
     }
 
     // --- the music, as the options set it ---
@@ -12668,9 +12695,11 @@ public final class Game {
 
     /** What the keyboard brought back for the name being entered; leading spaces go, an empty answer keeps the name. */
     public void textEntered(String text) {
-        if (codeAsked && state == PREP) {
+        if (codeAsked && (state == PREP || state == DUNGEON)) {
             codeAsked = false;
-            if (text != null) enterCode(text);
+            // in the dungeon it waits until everything on the way has played out
+            if (text != null && state == DUNGEON) codeDue = text;
+            else if (text != null) enterCode(text);
             return;
         }
         if (text != null && renaming != null) {
@@ -12754,6 +12783,7 @@ public final class Game {
                 nameAsked = nameStep;
                 String prompt = String.format(Lang.get(lang, Lang.ENTER_NAME),
                         Lang.get(lang, nameStep == 0 ? Lang.PLAYER_CHARACTER : Lang.SQUIRE_NAME));
+                codeAsked = false;
                 p.askText(prompt, nameStep == 0 ? heroName : squireName, 16);
                 return;
             }
@@ -13813,7 +13843,8 @@ public final class Game {
     /**
      * The original's leftover codes (0x40a391, compared after its own upper-casing of a to z, 0x4455c0): FON, TON,
      * AON and WON open the fighter, thief, archer and wizard, FTAWON all four, and B20 makes the last depth and
-     * the companion's points 20 with its rows emptied. Nothing is said either way.
+     * the companion's points 20 with its rows emptied. The original says nothing either way; here each says what it did,
+     * and there are more of our own (`ownCode`).
      */
     public void enterCode(String text) {
         StringBuilder up = new StringBuilder();
@@ -13821,12 +13852,189 @@ public final class Game {
         String code = up.toString();
         int open = code.equals("FON") ? 2 : code.equals("TON") ? 4 : code.equals("AON") ? 8 : code.equals("WON") ? 0x10
                 : code.equals("FTAWON") ? 0x1e : 0;
-        if (open != 0) unlocked |= open;
-        else if (code.equals("B20")) {
-            matePool = matePoolFull = 20;
-            mate.b0 = mate.b1 = mate.b2 = 0;
-        } else return;
+        String said;
+        if (open != 0) {
+            unlocked |= open;
+            said = codeLine(CODE_CLASSES);
+        } else {
+            int cut = 0;
+            while (cut < code.length() && code.charAt(cut) >= 'A' && code.charAt(cut) <= 'Z') cut++;
+            int n = 0;
+            for (int i = cut; i < code.length(); i++) {
+                char c = code.charAt(i);
+                if (c < '0' || c > '9' || i - cut > 2) n = -1;
+                if (n >= 0) n = 10 * n + c - '0';
+            }
+            said = ownCode(code.substring(0, cut), cut == code.length() ? -1 : n);
+        }
+        if (said == null) {
+            sound("menu_back");
+            say(codeLine(CODE_UNKNOWN));
+            return;
+        }
+        sound("menu");
+        if (!said.isEmpty()) say(said);
         saveMeta();
+        if (state == DUNGEON) save();
+    }
+
+    /** Never hurt and never hungry or tired: on until the code is given again, for this hero, and kept with it. */
+    private boolean neverHurt, neverTired;
+    /** A code given in the dungeon, waiting for its moment. */
+    private String codeDue;
+
+    private static final int CODE_UNKNOWN = 0, CODE_CLASSES = 1, CODE_POINTS = 2, CODE_DUNGEON = 3, CODE_PREP = 4, CODE_GOD = 5, CODE_GOD_OFF = 6,
+            CODE_FULL = 7, CODE_FULL_OFF = 8, CODE_HEAL = 9, CODE_LEVEL = 10, CODE_MATE_GONE = 11, CODE_MATE_LEVEL = 12, CODE_MAP = 13, CODE_KILL = 14,
+            CODE_BREAD = 15, CODE_PACK_FULL = 16, CODE_GEAR = 17, CODE_NO_GEAR = 18, CODE_GOLD = 19, CODE_REVIVED = 20, CODE_MATE_HERE = 21, CODE_DROP = 22, CODE_NO_ROOM = 23;
+
+    /** For the tests: no code is waiting; and which of the two lasting ones are on. */
+    public boolean codeDone() { return codeDue == null; }
+    public int codesOn() { return (neverHurt ? 1 : 0) + (neverTired ? 2 : 0); }
+
+    private void mateWell() {
+        squire.hp = squire.maxHp;
+        mate.ch = 100;
+        mate.flags = 0;
+        mate.timer = 0;
+        mateHeldBy = null;
+    }
+
+    private String codeLine(int i, Object... with) { return String.format(Lang.CODE_LINES[i][lang], with); }
+
+    private void askCode() {
+        codeAsked = true;
+        p.askText(Lang.get(lang, Lang.CODE_ASK), "", 16);
+    }
+
+    /**
+     * Codes the original does not have. `n` is the number behind the word, -1 for none. Null when there is no such
+     * code, else what to say, "" when what happened has said it already.
+     */
+    private String ownCode(String word, int n) {
+        boolean bare = n == -1, inside = state == DUNGEON;
+        if (word.equals("B") && n >= 0 && n <= 99) {
+            // only before setting out: the rows are what the companion's numbers are worked out from
+            if (inside) return codeLine(CODE_PREP);
+            matePool = matePoolFull = n;
+            mate.b0 = mate.b1 = mate.b2 = 0;
+            return codeLine(CODE_POINTS, n);
+        }
+        if (word.equals("GOD") && bare) {
+            neverHurt = !neverHurt;
+            return codeLine(neverHurt ? CODE_GOD : CODE_GOD_OFF);
+        }
+        if (word.equals("FULL") && bare) {
+            neverTired = !neverTired;
+            if (neverTired && inside) hng = 1000;
+            if (neverTired && inside) ch = mate.ch = 100;
+            return codeLine(neverTired ? CODE_FULL : CODE_FULL_OFF);
+        }
+        boolean numbered = word.equals("LV") && n >= 2 && n <= MAX_LEVEL || word.equals("PET") && n >= 2 && n <= Companion.MAX_LEVEL
+                || word.equals("GO") && n >= 1 && n <= 61;
+        boolean plain = bare && (word.equals("HEAL") || word.equals("MAP") || word.equals("KNOW") || word.equals("KILL")
+                || word.equals("BREAD") || word.equals("UP") || word.equals("REVIVE") || word.equals("DROP") || word.equals("GEAR") || word.equals("GOLD"));
+        if (!numbered && !plain) return null;
+        if (!inside) return codeLine(CODE_DUNGEON);
+        switch (word) {
+            case "UP":
+                n = Math.min(MAX_LEVEL, level + 1);
+                // as LV with the next level
+            case "LV":
+                while (level < n) {
+                    exp = Math.max(exp, EXP_FOR[level]);
+                    levelUp();
+                }
+                return codeLine(CODE_LEVEL, level);
+            case "PET":
+                if (!squireAlive()) return codeLine(CODE_MATE_GONE);
+                if (mate.level < n) {
+                    mate.exp = Math.max(mate.exp, EXP_FOR[n - 1]);
+                    mateGrows();
+                }
+                return codeLine(CODE_MATE_LEVEL, mate.level);
+            case "GO":
+                stopWalking();
+                heldBy = mateHeldBy = null;
+                goToFloor(n);
+                sound("descend");
+                return floorName();
+            case "HEAL":
+                heroHp = heroMaxHp;
+                ch = 100;
+                hng = 1000;
+                status = ST_NORMAL;
+                statusTimer = 0;
+                legTrap = false;
+                if (squireAlive()) mateWell();
+                return codeLine(CODE_HEAL);
+            case "REVIVE":
+                if (squireAlive()) return codeLine(CODE_MATE_HERE);
+                for (int d = 0; d < 8; d++) {
+                    int x = px + Dungeon.DX[d], y = py + Dungeon.DY[d];
+                    if (!freeFor(null, x, y)) continue;
+                    standMate(x, y, mate.maxHp);
+                    mateWell();
+                    holyLight(x, y);
+                    holyFadesAt = -1;
+                    return codeLine(CODE_REVIVED);
+                }
+                return codeLine(CODE_NO_ROOM);
+            case "DROP": {
+                // what lies in the shop is the keeper's
+                if (floor >= SHOP) return codeLine(CODE_DUNGEON);
+                // three pieces as this floor would give them, on the tiles around the hero
+                int laid = 0;
+                for (int d = 0; d < 8 && laid < 3; d++) {
+                    int x = px + Dungeon.DX[d], y = py + Dungeon.DY[d];
+                    if (!map.walkable(x, y) || itemAt(x, y)) continue;
+                    Item.Thing t = null;
+                    for (int tries = 0; tries < 500 && (t == null || !t.kind.equipment() || t.cursed); tries++) t = items.roll(rnd, floor, luckNow());
+                    if (t == null || !t.kind.equipment() || t.cursed) break;
+                    lying.add(t);
+                    lyingAt.add(new int[]{x, y});
+                    laid++;
+                }
+                return codeLine(laid > 0 ? CODE_DROP : CODE_NO_ROOM, laid);
+            }
+            case "MAP":
+                for (int x = 0; x < Dungeon.SIZE; x++) {
+                    for (int y = 0; y < Dungeon.SIZE; y++) {
+                        if (map.hasTile(x, y)) seen[x][y] = true;
+                        trapHidden[x][y] = false;
+                    }
+                }
+                detectMonsters = detectItems = detectFood = showMap = true;
+                return codeLine(CODE_MAP);
+            case "KNOW":
+                for (Item.Thing t : pack) identify(t);
+                return Lang.get(lang, Lang.ALL_KNOWN);
+            case "KILL":
+                // not the King Dragon, as with the scroll that does the like (0x43e9d2)
+                for (Monster m : new ArrayList<>(monsters)) if (m.dyingAt < 0 && m.kind.number != 0x2b) hurtMonster(m, m.hp);
+                return codeLine(CODE_KILL);
+            case "BREAD": {
+                if (pack.size() >= PACK_SIZE) return codeLine(CODE_PACK_FULL);
+                Item.Thing bread = new Item.Thing(items.get(Item.BREAD));
+                bread.count = 5;
+                identify(bread);
+                pack.add(bread);
+                return codeLine(CODE_BREAD);
+            }
+            case "GEAR": {
+                boolean any = false;
+                for (Item.Thing t : new Item.Thing[]{weapon, armour, shield}) {
+                    if (t == null) continue;
+                    any = true;
+                    t.plus = Math.min(99, t.plus + 5);
+                    t.durability = 100;
+                    t.cursed = false;
+                }
+                return codeLine(any ? CODE_GEAR : CODE_NO_GEAR);
+            }
+            default:
+                gold = Math.min(99999, gold + 10000);
+                return codeLine(CODE_GOLD);
+        }
     }
 
     /**
