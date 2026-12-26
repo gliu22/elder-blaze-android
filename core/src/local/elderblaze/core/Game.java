@@ -1911,7 +1911,7 @@ public final class Game {
     private boolean exploring() {
         int s = state == OPTIONS ? optFrom : state;
         return s == DUNGEON || s == INVENTORY || s == STATUS_WND || s == SQUIRE_WND || s == SPELLS || s == MAPVIEW
-                || s == STICK_SET || s == MENU_WND;
+                || s == STICK_SET || s == MENU_WND || s == CHEAT_WND;
     }
 
     /** The turn of the last save, and when it was written. */
@@ -3887,7 +3887,7 @@ public final class Game {
                         int c = rnd(n);
                         if (c == 0 && (has & 0x20) != 0 && rr(0, 8) > heroHp * 10 / heroMaxHp) which = 0;
                         else if (c == 1 && (has & 0x80) != 0 && rr(1, 5) > hng / 100) which = 2;
-                        else if (c == 2 && (has & 0x100) != 0 && (helpless() || status == ST_CONFUSED || status == ST_BLIND || status == ST_SICK)) which = 3;
+                        else if (c == 2 && (has & 0x100) != 0 && (status == ST_PARALYSED || status == ST_FROZEN || status == ST_CONFUSED || status == ST_BLIND || status == ST_SICK)) which = 3;
                         else if (c == 3 && (has & 0x40) != 0 && rr(0, 10) > ch / 10) which = 1;
                     }
                 }
@@ -10478,9 +10478,17 @@ public final class Game {
             return;
         }
         if (state == DUNGEON && helpShown) {
-            // and any touch closes HELP
+            // and any touch closes HELP, but for its own buttons: the companion's pages, which the original does not have
+            for (int i = 0; i < (helpPage == 0 ? 1 : 3); i++) {
+                int[] b = helpButton(i);
+                if (x < b[0] || x >= b[0] + b[2] || y < b[1] - 4 || y >= b[1] + b[3] + 4 || i == 2) continue;
+                sound("menu_move");
+                helpPage = helpPage == 0 ? 1 : (helpPage + (i == 0 ? HELP_PAGES - 1 : 1)) % HELP_PAGES;
+                return;
+            }
             sound("menu_back");
             helpShown = false;
+            helpPage = 0;
             return;
         }
         if (state == STICK_SET) {
@@ -10490,6 +10498,10 @@ public final class Game {
         }
         if (state == MENU_WND) {
             tapMenu(x, y);
+            return;
+        }
+        if (state == CHEAT_WND) {
+            tapCheats(x, y);
             return;
         }
         if (state == TITLE) tapTitle(x, y);
@@ -10673,12 +10685,13 @@ public final class Game {
             renderOptions();
             return;
         }
-        if (state == STICK_SET || state == MENU_WND) {
+        if (state == STICK_SET || state == MENU_WND || state == CHEAT_WND) {
             int over = state;
             state = DUNGEON;
             render();
             state = over;
             if (over == STICK_SET) renderStickSetting();
+            else if (over == CHEAT_WND) renderCheats();
             else renderMenu();
             return;
         }
@@ -10908,7 +10921,7 @@ public final class Game {
         renderShots(cx, cy, originX, originY);
         renderPops(cx, cy, originX, originY);
         // HELP.V10 lies over the scene; the bar, the panel and the buttons stay on top of it
-        if (helpShown && state == DUNGEON) renderHelp();
+        if (helpShown && state == DUNGEON && helpPage == 0) renderHelp();
         renderFrame();
         renderMiniMap();
         renderBar();
@@ -10918,6 +10931,7 @@ public final class Game {
         renderList();
         // the HELP tables reach under them on a narrow screen
         if (!helpShown || state != DUNGEON) drawPad();
+        else renderHelpPages();
     }
 
     // ----- the original's play screen (docs/screen_play.md): frame, map button, floor box, equipment bar, panel -----
@@ -11051,6 +11065,14 @@ public final class Game {
     /** Left, top, width and height of the MENU button. */
     private int[] topButton() { return new int[]{vw - 144 - 56, BAR_Y + 8, 56, 24}; }
 
+    /** The way to the list of cheat codes, under MENU. */
+    private int[] cheatButton() { return new int[]{vw - 144 - 56, BAR_Y + 50, 56, 22}; }
+
+    private boolean onCheatButton(int x, int y) {
+        int[] b = cheatButton();
+        return x >= b[0] - 8 && x < b[0] + b[2] + 4 && y >= topEnd() && y < b[1] + b[3] + 6;
+    }
+
     /** Where the controls along the top end. */
     private static int topEnd() { return BAR_Y + 46; }
 
@@ -11060,6 +11082,8 @@ public final class Game {
     private void renderButtons() {
         int[] b = topButton();
         art.drawState("BTNSYS", 11, state == MENU_WND ? 2 : 0, 3, b[0], b[1]);
+        int[] c = cheatButton();
+        button(c[0], c[1], c[2], c[3], Lang.CHEAT[lang]);
         renderMatePanel();
     }
 
@@ -11107,7 +11131,7 @@ public final class Game {
 
     // ----- the menu: options, the stick, help, back to the title -----
 
-    private static final int MENU_WND = 21;
+    private static final int MENU_WND = 21, CHEAT_WND = 22;
     private static final int MENU_OPTION = 0, MENU_STICK = 1, MENU_HELP = 2, MENU_CODE = 3, MENU_TITLE = 4, MENU_BACK = 5;
 
     public boolean menuOpen() { return state == MENU_WND; }
@@ -11143,8 +11167,8 @@ public final class Game {
                 letGo();
                 music("audio/eb01.mid");
             } else if (i == MENU_STICK) state = STICK_SET;
-            else if (i == MENU_CODE) askCode();
-            else helpShown = true;
+            else if (i == MENU_CODE) openCheats();
+            else openHelp(0);
             return;
         }
         sound("menu_back");
@@ -11180,6 +11204,7 @@ public final class Game {
      * window); list0.. (a drop-down's rows).
      */
     public int[] spot(String name) {
+        if (name.startsWith("cheat:") && Character.isDigit(name.charAt(6))) return middle(cheatEntry(Integer.parseInt(name.substring(6))));
         if (name.length() == 4 && name.startsWith("pad")) {
             // the ring at one of the stick's ways
             double a = (name.charAt(3) - '0') * Math.PI / 4;
@@ -11229,6 +11254,11 @@ public final class Game {
             case "map": return new int[]{26, BAR_Y + 20};
             case "status": return new int[]{vw - 72, BAR_Y + 26};
             case "menu": return middle(topButton());
+            case "cheats": return middle(cheatButton());
+            case "cheat:type": return middle(cheatEnd(0));
+            case "cheat:close": return middle(cheatEnd(1));
+            case "help:0": case "help:1": case "help:2": return middle(helpButton(name.charAt(5) - '0'));
+            case "squire:help": return middle(mateHelpButton());
             case "leave": return middle(menuButton(MENU_TITLE));
             case "option": return middle(menuButton(MENU_OPTION));
             case "code": return middle(menuButton(MENU_CODE));
@@ -11270,6 +11300,11 @@ public final class Game {
             sound("menu");
             stopWalking();
             state = MENU_WND;
+            return true;
+        }
+        if (onCheatButton(x, y)) {
+            stopWalking();
+            openCheats();
             return true;
         }
         if (onMatePanel(x, y)) {
@@ -11511,6 +11546,8 @@ public final class Game {
         squireBar.draw(p, 1, x + 126, y + 56);
         squireBar.draw(p, 2, x + 128 + mate.slider, y + 56);
         art.drawState("BOTTUN", 4, eatenShown ? 2 : 0, 3, x + 124, y + 84);
+        int[] hb = mateHelpButton();
+        button(hb[0], hb[1], hb[2], hb[3], Lang.HELP_WORD[lang]);
         if (eatenShown) {
             // EatenList (0x41bf70): the companion's bag, under the button. The original leaves a blank row for every
             // free place; here only what is there has a row, with how many of its places are taken, or a line saying why it is empty
@@ -11627,6 +11664,8 @@ public final class Game {
         return x >= b[0] && x < b[0] + b[2] && y >= b[1] && y < b[1] + b[3];
     }
 
+    private int[] mateHelpButton() { return new int[]{squireLeft() + 188, squireTop() + 84, 44, 20}; }
+
     private void tapSquireWindow(int tx, int ty) {
         int x = squireLeft(), y = squireTop();
         // the list is open from the start here, so the window works with it open; a touch on the list itself does nothing
@@ -11635,6 +11674,10 @@ public final class Game {
             // the knob goes where the finger is, and follows it while it stays on the track
             sliderHeld = true;
             slideTo(tx);
+        } else if (tx >= mateHelpButton()[0] && tx < x + 240 && ty >= y + 80 && ty < y + 108) {
+            sound("menu");
+            state = DUNGEON;
+            openHelp(1);
         } else if (tx >= x + 120 && tx < x + 184 && ty >= y + 80 && ty < y + 108) {
             eatenShown = !eatenShown;
             sound("menu");
@@ -13022,6 +13065,174 @@ public final class Game {
         helpTable(Lang.HELP_BUTTONS[lang], left, BAND + 262, new int[]{285, 304, 324, 343, 363, 383});
     }
 
+    /** Which page of HELP is open: 0 the original's overlay, 1 to 3 about the companion (ours, asked for). */
+    private int helpPage;
+    private static final int HELP_PAGES = 4;
+
+    private void openHelp(int page) {
+        helpShown = true;
+        helpPage = page;
+    }
+
+    public int helpPage() { return helpShown ? helpPage : -1; }
+
+    /** On the overlay the one button to the companion's pages; on those back, on and close. */
+    private int[] helpButton(int i) {
+        if (helpPage == 0) return new int[]{vw - 232, BAR_Y + 80, 88, 26};
+        return new int[]{(vw - 600) / 2 + 90 + 145 * i, H - 48, 130, 30};
+    }
+
+    private void renderHelpPages() {
+        int[] b = helpButton(0);
+        if (helpPage == 0) {
+            button(b[0], b[1], b[2], b[3], Lang.HELP_MATE[lang]);
+            return;
+        }
+        int x = (vw - 600) / 2, y = 34, w = 600, h = H - 34 - 14;
+        p.fillRect(0, 0, vw, H, 0x80000000);
+        p.fillRect(x, y, w, h, 0xF4100E0C);
+        chrome(1, x, y, w, h);
+        String title = Lang.MATE_PAGES[lang][helpPage - 1] + "  " + helpPage + "/" + (HELP_PAGES - 1);
+        ink(title, x + (w - p.textWidth(title, 15)) / 2, y + 18, 15, INK_GOLD);
+        helpY = y + 38;
+        helpLeft = x + 14;
+        if (helpPage == 1) {
+            String now = squireAlive() ? String.format(Lang.MATE_NOW[lang], mate.level, Lang.MATE_FORMS[lang][mate.form + 1], mate.loyalty, mate.ch)
+                    : codeLine(CODE_MATE_GONE);
+            helpLine(now, 0xFF90E0FF);
+            helpY += 4;
+            for (int f = 0; f < 4; f++) {
+                helpLine(Lang.MATE_FORMS[lang][f + 1] + Lang.MATE_FORM_HOW[lang][f], mate.form == f ? INK_GOLD : INK);
+                StringBuilder all = new StringBuilder();
+                for (int k = 0; k < 5; k++) {
+                    all.append(k == 0 ? "" : lang == 0 ? ", " : "　").append(String.format(Lang.MATE_AT[lang], Companion.LEARN_AT[k])).append(Lang.ABILITIES[lang][5 * f + k]);
+                }
+                helpLine(all.toString(), 0xFFB8B0A0);
+                helpY += 5;
+            }
+            for (String one : Lang.MATE_FORM_NOTES[lang]) helpLine(one, INK);
+        } else if (helpPage == 2) {
+            // two forms beside each other, five skills each; what it has learned is gold
+            for (int f = 0; f < 4; f++) {
+                int cx = x + 14 + f % 2 * 290, cy = y + 38 + f / 2 * 142;
+                ink(Lang.MATE_FORMS[lang][f + 1], cx, cy, 14, 0xFF90E0FF);
+                for (int k = 0; k < 5; k++) {
+                    int i = 5 * f + k;
+                    boolean has = (mate.abilities & Companion.ABILITY[f][k]) != 0;
+                    fitted(Lang.ABILITIES[lang][i] + (lang == 0 ? ": " : "：") + Lang.ABILITY_ABOUT[lang][i], cx, cy + 21 + 22 * k, 13, 282, has ? INK_GOLD : INK);
+                }
+            }
+            helpY = y + 38 + 284;
+            helpLine(Lang.MATE_SKILL_NOTE[lang], 0xFFB8B0A0);
+        } else {
+            for (String one : Lang.MATE_RULES[lang]) {
+                boolean head = one.startsWith("#");
+                if (head) helpY += 3;
+                helpLine(head ? one.substring(1) : one, head ? 0xFF90E0FF : INK);
+            }
+        }
+        for (int i = 0; i < 3; i++) {
+            b = helpButton(i);
+            button(b[0], b[1], b[2], b[3], Lang.HELP_TURN[lang][i]);
+        }
+    }
+
+    private int helpY, helpLeft;
+    /** Test hook: how far down the last page's words reached; the buttons start at H - 48. */
+    public int helpBottom() { return helpY - 17; }
+
+    private void helpLine(String text, int colour) {
+        for (String one : wrap(text, 572, 13)) {
+            ink(one, helpLeft, helpY, 13, colour);
+            helpY += 17;
+        }
+    }
+
+    // ----- the cheat codes as a list to pick from (ours, asked for) -----
+
+    /** What each entry gives, in the order of Lang.CHEATS; "*" ones are worked out when touched. */
+    private static final String[] CHEAT_CODES = {"UP", "*PET", "LV29", "PET11", "HEAL", "REVIVE", "BREAD", "GOLD", "DROP", "GEAR",
+            "KNOW", "MAP", "KILL", "FTAWON", "*GO1", "*GO5", "GOD", "FULL", "LOVE", "SKILL"};
+    /** These change the scene, so the list goes away to let it be seen. */
+    private static final String CHEATS_SEEN = " REVIVE DROP MAP KILL *GO1 *GO5 ";
+    private String cheatSaid = "";
+
+    public boolean cheatsOpen() { return state == CHEAT_WND; }
+
+    private void openCheats() {
+        sound("menu");
+        cheatSaid = "";
+        state = CHEAT_WND;
+    }
+
+    private int[] cheatEntry(int i) { return new int[]{(vw - 420) / 2 + 8 + 206 * (i % 2), 62 + 28 * (i / 2), 198, 25}; }
+
+    private int[] cheatEnd(int i) { return new int[]{(vw - 420) / 2 + 8 + 206 * i, 374, 198, 30}; }
+
+    private void renderCheats() {
+        int x = (vw - 420) / 2, y = 36, w = 420, h = 376;
+        p.fillRect(0, 0, vw, H, 0x70000000);
+        p.fillRect(x, y, w, h, 0xF0141210);
+        chrome(1, x, y, w, h);
+        String title = Lang.MENU_ITEMS[lang][MENU_CODE];
+        ink(title, (vw - p.textWidth(title, 15)) / 2, y + 18, 15, INK_GOLD);
+        for (int i = 0; i < CHEAT_CODES.length; i++) {
+            int[] b = cheatEntry(i);
+            String code = CHEAT_CODES[i], label = Lang.CHEATS[lang][i];
+            boolean lasts = code.equals("GOD") || code.equals("FULL") || code.equals("SKILL");
+            boolean on = code.equals("GOD") ? neverHurt : code.equals("FULL") ? neverTired : mate.order == 2;
+            if (lasts) label += Lang.ON_OFF[lang][on ? 0 : 1];
+            button(b[0], b[1], b[2], b[3], label);
+            if (lasts && on) p.fillRect(b[0], b[1], b[2], b[3], 0x40FFD040);
+        }
+        fitted(cheatSaid, x + 10, 361, 14, w - 20, INK_GOLD);
+        for (int i = 0; i < 2; i++) {
+            int[] b = cheatEnd(i);
+            button(b[0], b[1], b[2], b[3], Lang.CHEAT_ENDS[lang][i]);
+        }
+    }
+
+    private void tapCheats(int x, int y) {
+        for (int i = 0; i < CHEAT_CODES.length; i++) {
+            int[] b = cheatEntry(i);
+            if (x < b[0] || x >= b[0] + b[2] || y < b[1] - 1 || y >= b[1] + b[3] + 2) continue;
+            String code = CHEAT_CODES[i];
+            int below = floor >= SHOP ? savedFloor : floor + 1;
+            boolean seen = CHEATS_SEEN.contains(" " + code + " ");
+            if (code.equals("*PET")) code = "PET" + Math.min(Companion.MAX_LEVEL, mate.level + 1);
+            else if (code.startsWith("*GO")) {
+                if (below > 61) {
+                    sound("menu_back");
+                    cheatSaid = codeLine(CODE_BOTTOM);
+                    return;
+                }
+                code = "GO" + Math.min(61, below + (code.equals("*GO5") ? 4 : 0));
+            }
+            state = DUNGEON;
+            if (busy() || dieAt >= 0 || fallAt >= 0) {
+                // something is still playing out: it is done as soon as that is over
+                codeDue = code;
+                return;
+            }
+            enterCode(code);
+            List<String> all = recentMessages();
+            cheatSaid = all.isEmpty() ? "" : all.get(all.size() - 1);
+            if (!seen && state == DUNGEON) state = CHEAT_WND;
+            return;
+        }
+        int[] type = cheatEnd(0), box = {(vw - 420) / 2, 36 - 20, 420, 396};
+        state = DUNGEON;
+        if (x >= type[0] && x < type[0] + type[2] && y >= type[1] - 3 && y < type[1] + type[3] + 4) {
+            sound("menu");
+            askCode();
+        } else if (x >= box[0] && x < box[0] + box[2] && y >= box[1] && y < type[1] - 3) {
+            // between two entries: nothing
+            state = CHEAT_WND;
+        } else {
+            sound("menu_back");
+        }
+    }
+
     private void helpTable(String[] text, int left, int top, int[] rows) {
         ink(text[0], left + (512 - p.textWidth(text[0], 13)) / 2, top, 13, INK);
         for (int i = 0; i < rows.length; i++) {
@@ -13885,7 +14096,8 @@ public final class Game {
 
     private static final int CODE_UNKNOWN = 0, CODE_CLASSES = 1, CODE_POINTS = 2, CODE_DUNGEON = 3, CODE_PREP = 4, CODE_GOD = 5, CODE_GOD_OFF = 6,
             CODE_FULL = 7, CODE_FULL_OFF = 8, CODE_HEAL = 9, CODE_LEVEL = 10, CODE_MATE_GONE = 11, CODE_MATE_LEVEL = 12, CODE_MAP = 13, CODE_KILL = 14,
-            CODE_BREAD = 15, CODE_PACK_FULL = 16, CODE_GEAR = 17, CODE_NO_GEAR = 18, CODE_GOLD = 19, CODE_REVIVED = 20, CODE_MATE_HERE = 21, CODE_DROP = 22, CODE_NO_ROOM = 23;
+            CODE_BREAD = 15, CODE_PACK_FULL = 16, CODE_GEAR = 17, CODE_NO_GEAR = 18, CODE_GOLD = 19, CODE_REVIVED = 20, CODE_MATE_HERE = 21, CODE_DROP = 22, CODE_NO_ROOM = 23, CODE_BOTTOM = 24, CODE_LOVE = 25, CODE_SKILL = 26,
+            CODE_SKILL_OFF = 27;
 
     /** For the tests: no code is waiting; and which of the two lasting ones are on. */
     public boolean codeDone() { return codeDue == null; }
@@ -13932,7 +14144,7 @@ public final class Game {
         boolean numbered = word.equals("LV") && n >= 2 && n <= MAX_LEVEL || word.equals("PET") && n >= 2 && n <= Companion.MAX_LEVEL
                 || word.equals("GO") && n >= 1 && n <= 61;
         boolean plain = bare && (word.equals("HEAL") || word.equals("MAP") || word.equals("KNOW") || word.equals("KILL")
-                || word.equals("BREAD") || word.equals("UP") || word.equals("REVIVE") || word.equals("DROP") || word.equals("GEAR") || word.equals("GOLD"));
+                || word.equals("BREAD") || word.equals("UP") || word.equals("REVIVE") || word.equals("DROP") || word.equals("LOVE") || word.equals("SKILL") || word.equals("GEAR") || word.equals("GOLD"));
         if (!numbered && !plain) return null;
         if (!inside) return codeLine(CODE_DUNGEON);
         switch (word) {
@@ -13996,6 +14208,14 @@ public final class Game {
                 }
                 return codeLine(laid > 0 ? CODE_DROP : CODE_NO_ROOM, laid);
             }
+            case "LOVE":
+                if (!squireAlive()) return codeLine(CODE_MATE_GONE);
+                mate.loyalty = 1000;
+                return codeLine(CODE_LOVE);
+            case "SKILL":
+                // the order "special ability", which only an archer can give otherwise, and "on its own" again
+                mate.order = mate.order == 2 ? -1 : 2;
+                return codeLine(mate.order == 2 ? CODE_SKILL : CODE_SKILL_OFF);
             case "MAP":
                 for (int x = 0; x < Dungeon.SIZE; x++) {
                     for (int y = 0; y < Dungeon.SIZE; y++) {

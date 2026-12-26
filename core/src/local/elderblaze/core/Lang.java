@@ -1335,6 +1335,93 @@ public final class Lang {
     public static final String[][] HANDS = {{"One-handed %s", "Two-handed %s"}, {"片手%s", "両手%s"}, {"單手%s", "雙手%s"}};
     public static final String[][] WEAPON_SORTS = {{"sword", "axe", "bow"}, {"剣", "斧", "弓"}, {"劍", "斧", "弓"}};
 
+    /** The list of cheat codes: its shortcut, its entries (the order of Game.CHEAT_CODES), on and off, and its two last buttons. */
+    public static final String[] CHEAT = {"CHEAT", "裏技", "作弊"};
+    public static final String[][] CHEATS = {
+            {"Level +1", "Companion level +1", "Level 29", "Companion level 11", "Heal both", "Revive companion", "5 loaves of bread", "10000 gold",
+                    "Drop 3 pieces of gear", "Worn gear +5", "Identify everything", "Show the whole floor", "Kill all monsters", "Open all classes",
+                    "One floor down", "Five floors down", "Never hurt", "Never hungry or tired", "Companion loyalty full", "Companion uses skills"},
+            {"レベル＋１", "@{j676c0,10} レベル＋１", "レベル２９", "@{j676c0,10} レベル１１", "ふたりとも全快", "@{j676c0,10}復活", "パン５つ", "１万ゴールド",
+                    "装備を３つ落とす", "装備中のもの＋５", "@{j7712e,10}", "@{j74c20,10}を表示", "@{j6aca3,10}全滅", "全職業を開放",
+                    "１階下へ", "５階下へ", "無敵", "空腹・疲労なし", "@{j676c0,10}忠誠度最高", "@{j6bd3e,10}多用"},
+            {"升 1 級", "伙伴升 1 級", "升到 29 級", "伙伴升到 11 級", "@{z714b4,8}", "伙伴復活", "5 個麵包", "1 萬金幣",
+                    "掉落 3 件裝備", "身上裝備 +5", "鑑定全部物品", "顯示全圖", "清空怪獸", "開放全部職業",
+                    "下 1 層", "下 5 層", "無敵", "不餓不累", "伙伴忠誠全滿", "伙伴常用技能"}};
+    public static final String[][] ON_OFF = {{": ON", ": off"}, {"：ON", "：OFF"}, {"：開", "：關"}};
+    public static final String[][] CHEAT_ENDS = {{"Type a code", "Close"}, {"コードを入力", "閉じる"}, {"輸入代碼", "關閉"}};
+
+    /** HELP about the companion: the way in, the pages' names and buttons, and what they say. The rules are the original's (docs/companion.md). */
+    public static final String[] HELP_WORD = {"Help", "説明", "說明"};
+    public static final String[] HELP_MATE = {"Companion", "仲間の説明", "伙伴說明"};
+    public static final String[][] HELP_TURN = {{"Back", "Next", "Close"}, {"前へ", "次へ", "閉じる"}, {"上一頁", "下一頁", "關閉"}};
+    public static final String[][] MATE_PAGES = {{"The companion's forms", "The companion's skills", "Loyalty, orders and conditions"},
+            {"@{j67ef9,12}形態", "@{j67ef9,12}@{z6d1e2,8}", "忠誠度・命令・状態"}, {"伙伴的形態", "伙伴的技能", "忠誠、指令和狀態"}};
+    public static final String[] MATE_NOW = {"Now: level %d, %s, loyalty %d/1000, CH %d", "現在：レベル%d　%s　忠誠度 %d/1000　ＣＨ %d", "現在：%d級　%s　忠誠 %d/1000　ＣＨ %d"};
+    /** The names of the forms are ours: the original gives none. */
+    public static final String[][] MATE_FORMS = {{"no form yet", "Attack form", "Support form", "Hindering form", "Item form"},
+            {"変化なし", "攻撃型", "援護型", "妨害型", "道具型"}, {"還沒變身", "攻擊型", "輔助型", "干擾型", "道具型"}};
+    public static final String[][] MATE_FORM_HOW = {
+            {": ATK has the most points, at least 8", ": DEF has the most points, at least 8", ": SP has the most points, at least 8", ": the two highest are equal and all three have at least 2"},
+            {"：ＡＴＫが最多で８以上", "：ＤＥＦが最多で８以上", "：ＳＰが最多で８以上", "：上位２つが同じで、３つとも２以上"},
+            {"：「攻擊」點數最高，至少 8 點", "：「防禦」點數最高，至少 8 點", "：「特殊」點數最高，至少 8 點", "：最高的兩項相同，三項都至少 2 點"}};
+    public static final String[] MATE_AT = {"Lv%d ", "Lv%d ", "%d級 "};
+    public static final String[][] MATE_FORM_NOTES = {
+            {"Share out the points before setting out. The form is settled when the companion reaches level 2 and stays for this adventure.",
+                    "You have as many points as the deepest floor of your last adventure."},
+            {"@{j67ed2,8}は出発前に振り分けます。形態@{j6c892,8}２@{j67b4e,8}ときに決まり、その冒険の間は変わ@{j74d1c,10}", "@{j67ed2,8}は前@{j67f4a,8}で着いた最も深い階と同じ数です。"},
+            {"出發前先加點。伙伴升到 2 級時決定形態，這次冒險中不再改變。", "點數等於上次冒險到達的最深樓層。"}};
+    public static final String[][] ABILITY_ABOUT = {
+            {"earth damage", "fire damage", "ice damage", "wind damage", "thunder damage",
+                    "gives you HP", "gives you CH (from level 8)", "makes you less hungry", "ends your bad conditions", "removes a trap nearby",
+                    "a monster acts at random", "a monster acts less often", "ends its special attacks", "sends a monster away", "puts a monster to sleep",
+                    "one thing in your pack", "mends what you wear", "from identified things", "flees when badly hurt", "worn gear +1, up to its level"},
+            {"@{j6bc52,12}", "@{j6bbf2,12}", "氷@{j6bb94,10}", "@{j6bbc2,12}", "雷@{j6bb94,10}",
+                    "@{j70078,8}ＨＰを回復", "@{j70078,8}ＣＨを回復（Lv8から）", "@{j70078,8}空腹をいやす", "@{j70078,8}悪い状態を治す", "近くの罠を消す",
+                    "@{j7c5a0,14}", "@{j7c514,14}する", "敵@{j7afc6,12}封じる", "敵を遠くへ飛ばす", "@{j7c7d0,12}",
+                    "@{j75eb2,8}ひとつ識別", "装備@{j76bfa,14}", "識別済みの物@{j7d00a,12}", "瀕死のとき自分だけ逃げる", "装備＋１（自分@{j6f6b2,8}まで）"},
+            {"地屬性傷害", "火屬性傷害", "冰屬性傷害", "風屬性傷害", "雷屬性傷害",
+                    "恢復你的ＨＰ", "恢復你的ＣＨ（8級起）", "恢復你的飽食度", "解除你的異常狀態", "解除附近的陷阱",
+                    "@{z80120,10}", "讓怪獸@{z803ec,8}", "封住怪獸@{z7961a,10}", "把怪獸送到別處", "@{z80200,10}",
+                    "鑑定背包裡一件物品", "恢復身上裝備的耐久", "解除已@{z7b42c,10}詛咒", "重傷時自己逃走", "身上裝備 +1，最多到牠的等級"}};
+    public static final String[] MATE_SKILL_NOTE = {"Gold: already learned. Each use costs the companion's CH, less at higher levels. It picks the skill by itself.",
+            "金色は習得済み。使うたびに@{j67ef9,12}ＣＨが減り、@{j7da8a,14}と少なくて済みます。どれを@{j71138,8}自分で決めます。",
+            "金色是已學會的。每次使用都要花伙伴的ＣＨ，等級越高花得越少。用哪個技能由伙伴自己決定。"};
+    /** A line that starts with # is a heading. */
+    public static final String[][] MATE_RULES = {
+            {"#Loyalty: the higher it is, the more often skills are used",
+                    "With no monster near you, the item form needs 810 or more, the others 720 or more. Monsters near you make the item form use its skills less, the others more.",
+                    "Up: stay within 1 or 2 steps; feed it (+300, and its CH is full again).",
+                    "Down: it is far away, hurt, low on CH or in a bad condition.",
+                    "#Orders (only an archer gives them, with the class skill)",
+                    "On its own: decides by itself. Support: walks in front of you; no identifying, mending or lifting curses.",
+                    "Defend: does not attack, harder to hurt. Use abilities: uses skills nearly every turn.",
+                    "Stay: does not move, strikes only what is beside it. Find items: goes and stands on the nearest thing.",
+                    "#Conditions",
+                    "Confused or blind: only turns about. Asleep, paralysed or frozen: does nothing. All of them pass.",
+                    "Fallen: a holy circle brings it back, or the next adventure."},
+            {"#忠誠度：高いほど@{j6bd3e,10}よく使います",
+                    "近くに敵が@{j7188a,8}き、道具型は８１０以上、ほかは７２０以上で使います。敵が近くにいると道具型は使いにくく、ほかは使いやす@{j67bf7,10}。",
+                    "上がる：１～２歩以内にいる、食べ物をあげる（＋３００、ＣＨも全回復）。",
+                    "下がる：離@{j6aa1c,8}、けが@{j720ea,10}、ＣＨ@{j68076,8}、状態が悪い。",
+                    "#命令（@{j67894,10}だけが職業の特技で出せます）",
+                    "@{j6b8c8,8}：自分で判断。援護：@{j70078,8}前を歩く。識別・修理・@{j6c576,8}@{j74634,8}。",
+                    "防御：攻撃せず、守りが固くなる。@{z6d1e2,8}：ほぼ毎ターン使う。",
+                    "@{j6b8a0,8}：動かず、隣の敵だけ攻撃。@{j6b890,12}：一番近い物の上まで行く。",
+                    "#状態",
+                    "混乱・盲目：その場で向き@{j6acd0,8}だけ。眠り・麻痺・凍結：何も@{j6ad0b,8}。どれも時間で治ります。",
+                    "倒れたとき：@{j67f92,12}か、次の冒険で復活します。"},
+            {"#忠誠：越高，越常使用技能",
+                    "你附近沒有怪獸時，道具型要 810 以上才會用技能，其他形態要 720 以上。@{z7ece0,10}時，道具型更少用，其他形態更常用。",
+                    "上升：待在你身邊 1～2 格；餵食物（+300，ＣＨ也全滿）。",
+                    "下降：離你太遠、受傷、ＣＨ不足、狀態異常。",
+                    "#指令（只有弓箭手能用職業特技下指令）",
+                    "@{z6d094,8}：自己判斷。支援：走在你前面，不鑑定、不修理、不解咒。",
+                    "防禦：不攻擊，比較不容易受傷。@{z6d1e2,8}：幾乎每回合都用技能。",
+                    "原地不動：不走動，只打身邊的敵人。尋找物品：走到最近的物品上。",
+                    "#狀態",
+                    "混亂、失明：只會原地轉。睡眠、麻痺、冰凍：不能行動。過一段時間都會好。",
+                    "倒下：走進聖光法陣可以復活，或等下次冒險。"}};
+
     /** What a cheat code did, in the order of Game's CODE_ numbers. Ours; the original's codes say nothing. */
     public static final String[][] CODE_LINES = {
             {"There is no such code.", "そのコード@{j74d4c,14}", "沒有這個作弊碼。"},
@@ -1342,9 +1429,9 @@ public final class Lang {
             {"The companion has %d points to share out.", "@{j67ef9,12}@{j67ed2,10}%d@{j6c882,10}", "伙伴的點數變成%d了。"},
             {"This code works only in the dungeon.", "このコードは迷宮の中でだけ使えます。", "這個作弊碼要在迷宮裡才能用。"},
             {"This code works only before setting out.", "このコードは出発前にだけ使えます。", "這個作弊碼要在出發前才能用。"},
-            {"Nothing can hurt you now. Give the code again to end it.", "無敵@{j6c882,10}@{j6ab2b,8}入力すると元に戻る。", "無敵已開啟。再輸入一次就關閉。"},
+            {"Nothing can hurt you now. Use it again to end it.", "無敵@{j6c882,10}@{j6ab2b,8}使うと元に戻る。", "無敵已開啟。再用一次就關閉。"},
             {"You can be hurt again.", "無敵が解けた。", "無敵已關閉。"},
-            {"No more hunger or fatigue. Give the code again to end it.", "空腹も疲労も@{j6f6d6,10}。@{j6ab2b,8}入力すると元に戻る。", "不會餓也不會累了。再輸入一次就關閉。"},
+            {"No more hunger or fatigue. Use it again to end it.", "空腹も疲労も@{j6f6d6,10}。@{j6ab2b,8}使うと元に戻る。", "不會餓也不會累了。再用一次就關閉。"},
             {"Hunger and fatigue are back.", "空腹と疲労@{j6c802,14}", "飢餓和疲勞@{z707a8,10}"},
             {"You and your companion are well again.", "ふたりとも@{j76d0e,8}。", "你和伙伴都@{z7c534,8}了。"},
             {"You are level %d.", "レベル%d@{j6c882,10}", "你現在是%d級。"},
@@ -1361,6 +1448,10 @@ public final class Lang {
             {"Your companion is alive.", "@{j741ea,12}生きている。", "伙伴還活著。"},
             {"%d pieces of gear fall beside you.", "まわりに装備が%dつ落ちてきた。", "身邊掉下了%d件裝備。"},
             {"There is no room beside you.", "まわりに空きがない。", "身邊沒有空位。"},
+            {"There is no floor below this one.", "ここより下の階はない。", "已經是最底層了。"},
+            {"Your companion trusts you completely.", "@{j70638,18}が最高@{j6c882,10}", "@{z7150a,12}全滿了。"},
+            {"Your companion will use its skills often.", "@{j741ea,12}@{j6bd3e,10}よく使う@{j6c87e,14}", "伙伴會經常使用技能了。"},
+            {"Your companion acts on its own again.", "@{j741ea,12}@{j6b8c8,8}@{j6c806,10}", "伙伴@{z70e32,8}行動。"},
     };
 
     public static String get(int lang, int id) { return TEXT[id][lang]; }

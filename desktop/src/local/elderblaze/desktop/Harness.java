@@ -7529,10 +7529,135 @@ public class Harness implements Platform {
         settleReady(g);
         h.asked = null;
         menu(g, "code");
+        on(g, "cheat:type");
         if (h.asked == null) return "the box did not open";
         g.textEntered(text);
         for (int i = 0; i < 400 && !g.codeDone(); i++) g.tick(16);
         return last(g);
+    }
+
+    /** The list of codes to pick from, the companion's pages in HELP, and the skills a companion uses by itself. */
+    private static void cheatListChecks(String[] args, File out) throws Exception {
+        // the shortcut under MENU, and MENU's own entry, open the same list
+        Harness h = new Harness(new File(args[0]));
+        Game g = codeGame(h, 9300);
+        on(g, "cheats");
+        boolean opens = g.cheatsOpen();
+        on(g, "cheat:close");
+        opens &= !g.cheatsOpen() && g.inDungeon();
+        menu(g, "code");
+        opens &= g.cheatsOpen();
+        on(g, "cheat:type");
+        opens &= !g.cheatsOpen() && h.asked != null;
+        check(opens, "the button under MENU and the entry in it open the list of codes; it closes, and leads to the box to type in");
+
+        // what each entry does, in the order of the list
+        g = codeGame(h, 9301);
+        on(g, "cheats");
+        on(g, "cheat:0");
+        boolean ok = g.level() == 2 && g.cheatsOpen();
+        on(g, "cheat:1");
+        on(g, "cheat:1");
+        ok &= g.mate().level == 3 && g.cheatsOpen();
+        on(g, "cheat:2");
+        ok &= g.level() == 29;
+        on(g, "cheat:3");
+        ok &= g.mate().level == 11;
+        g.setHp(1);
+        on(g, "cheat:4");
+        ok &= g.heroHp() == g.heroMaxHp();
+        int pack = g.pack().size();
+        on(g, "cheat:6");
+        ok &= g.pack().size() > pack && g.cheatsOpen();
+        on(g, "cheat:16");
+        on(g, "cheat:18");
+        ok &= g.mate().loyalty == 1000;
+        on(g, "cheat:19");
+        ok &= g.mate().order == 2;
+        on(g, "cheat:19");
+        ok &= g.mate().order == -1 && g.cheatsOpen();
+        String listed = ok ? "" : "level " + g.level() + " companion " + g.mate().level + " loyalty " + g.mate().loyalty + " order " + g.mate().order;
+        on(g, "cheat:11");
+        boolean seen = !g.cheatsOpen() && g.inDungeon();
+        g.leaveSquire();
+        settleReady(g);
+        on(g, "cheats");
+        on(g, "cheat:5");
+        seen &= g.squireAlive() && !g.cheatsOpen();
+        settleReady(g);
+        on(g, "cheats");
+        on(g, "cheat:14");
+        for (int i = 0; i < 600 && !g.ready(); i++) g.tick(16);
+        int one = g.floor();
+        settleReady(g);
+        on(g, "cheats");
+        on(g, "cheat:15");
+        for (int i = 0; i < 600 && !g.ready(); i++) g.tick(16);
+        check(ok && seen && one == 2 && g.floor() == 7, "the entries of the list give what they say; those that change the scene close it: "
+                + listed + " seen " + seen + " floors " + one + " " + g.floor());
+
+        // the pages: from HELP, from the companion's window, round and out again, and all of it on the page
+        int pages = 0, low = 0;
+        String[] tongue = {"en", "ja", "zh"};
+        for (int width : new int[]{640, 936}) for (int l = 0; l < 3; l++) {
+            Harness hh = new Harness(new File(args[0]));
+            hh.frame = new BufferedImage(width * ZOOM, Game.H * ZOOM, BufferedImage.TYPE_INT_ARGB);
+            hh.g = zoomed(hh.frame);
+            Game q = codeGame(hh, 9310);
+            q.setViewWidth(width);
+            q.setLanguage(l);
+            q.mate().b0 = 2;
+            q.mate().b1 = 4;
+            q.mate().b2 = 4;
+            q.enterCode("PET5");
+            String end = "-" + width + "-" + tongue[l] + ".png";
+            hh.save(q, out, "100-screen" + end);
+            on(q, "squire");
+            hh.save(q, out, "100-squire" + end);
+            on(q, "squire:help");
+            if (q.helpPage() == 1) pages++;
+            q.tap(5, 300);
+            if (q.helpPage() == -1) pages++;
+            menu(q, "help");
+            hh.save(q, out, "100-help0" + end);
+            on(q, "help:0");
+            for (int page = 1; page <= 3; page++) {
+                if (q.helpPage() == page) pages++;
+                hh.save(q, out, "100-help" + page + end);
+                low = Math.max(low, q.helpBottom());
+                on(q, "help:1");
+            }
+            on(q, "help:0");
+            on(q, "help:2");
+            if (q.helpPage() == -1 && q.inDungeon()) pages++;
+            on(q, "cheats");
+            on(q, "cheat:16");
+            hh.save(q, out, "100-cheats" + end);
+        }
+        check(pages == 36 && low <= 432 - 50, "HELP has three pages about the companion, and their words end above the buttons: " + pages + " of 36, down to " + low);
+
+        // an item companion with the order "special ability" tells what a thing is within a few turns; one that supports never does
+        int told = 0, kept = 0;
+        for (int n = 0; n < 20; n++) {
+            for (int order = 0; order <= 2; order += 2) {
+                Game q = codeGame(new Harness(new File(args[0])), 9330 + n);
+                q.enterCode("GOD");
+                q.mate().b0 = 2;
+                q.mate().b1 = 4;
+                q.mate().b2 = 4;
+                q.enterCode("PET3");
+                q.mate().order = order;
+                Item.Thing t = q.giveItem(21);
+                t.known = false;
+                for (int turn = 0; turn < 12 && !t.known; turn++) {
+                    q.searchKey();
+                    for (int i = 0; i < 400 && !q.ready(); i++) q.tick(16);
+                }
+                if (order == 2 && t.known) told++;
+                if (order == 0 && !t.known) kept++;
+            }
+        }
+        check(told == 20 && kept == 20, "the item companion identifies when told to use its abilities, and never while it supports: " + told + " and " + kept + " of 20");
     }
 
     private static String last(Game g) {
@@ -7694,8 +7819,8 @@ public class Harness implements Platform {
     }
 
     /** The groups of checks that need nothing from each other. SHARE deals them out when they run in parts. */
-    private static final int GROUPS = 56;
-    private static final int[] SHARE = {2, 2, 2, 1, 4, 1, 1, 0, 3, 1, 1, 0, 4, 1, 2, 0, 0, 4, 1, 2, 3, 2, 2, 4, 3, 4, 2, 2, 1, 3, 4, 3, 0, 1, 1, 3, 4, 0, 0, 2, 3, 4, 4, 3, 3, 0, 1, 3, 2, 1, 0, 2, 1, 1, 0, 1};
+    private static final int GROUPS = 57;
+    private static final int[] SHARE = {2, 2, 2, 1, 4, 1, 1, 0, 3, 1, 1, 0, 4, 1, 2, 0, 0, 4, 1, 2, 3, 2, 2, 4, 3, 4, 2, 2, 1, 3, 4, 3, 0, 1, 1, 3, 4, 0, 0, 2, 3, 4, 4, 3, 3, 0, 1, 3, 2, 1, 0, 2, 1, 1, 0, 1, 0};
 
     private static void group(int i, String[] args, File out) throws Exception {
         long began = System.currentTimeMillis();
@@ -7756,6 +7881,7 @@ public class Harness implements Platform {
             case 53: newFloorChecks(args); keepChecks(args); break;
             case 54: stockInfoChecks(args, out); noviceAgainChecks(args, out); break;
             case 55: ownCodeChecks(args, out); break;
+            case 56: cheatListChecks(args, out); break;
             default: break;
         }
         if (System.getenv("HARNESS_TIMES") != null) System.out.println("TIME  group " + i + " " + (System.currentTimeMillis() - began) + " ms");
