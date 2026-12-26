@@ -1528,7 +1528,7 @@ public final class Game {
     private String describe(Item.Thing t) {
         Item k = t.kind;
         String name = k.name[lang];
-        if (k.category == Item.POTION && !potionKnown[k.id - Item.FIRST_POTION]) {
+        if (k.category == Item.POTION && !allKnown && !potionKnown[k.id - Item.FIRST_POTION]) {
             name = items.potionLooks.get(potionLook[k.id - Item.FIRST_POTION])[lang];
         }
         if ((k.category == Item.SCROLL || k.category == Item.STAFF || k.category == Item.RING) && !named(t)) {
@@ -2307,6 +2307,7 @@ public final class Game {
     private boolean worn(Item.Thing it) { return it == weapon || it == armour || it == shield || it == ring1 || it == ring2 || it == hand; }
 
     private boolean unidentified(Item.Thing t) {
+        if (allKnown) return false;
         int cat = t.kind.category;
         if (cat == Item.POTION) return !potionKnown[t.kind.id - Item.FIRST_POTION];
         if (cat == Item.SCROLL || cat == Item.STAFF) return !named(t);
@@ -2319,7 +2320,10 @@ public final class Game {
      * identified without the kind being learnt (the original's item bit 0x2 without the kind's 0x4000000), as
      * the ring and the staff Fei hands over are (0x42c167, 0x430be2).
      */
-    private boolean named(Item.Thing t) { return kindKnown[t.kind.id] || t.known; }
+    /** On while something is drawn on a screen where everything is known. */
+    private boolean allKnown;
+
+    private boolean named(Item.Thing t) { return allKnown || kindKnown[t.kind.id] || t.known; }
 
     private void identify(Item.Thing t) {
         t.known = true;
@@ -9021,7 +9025,7 @@ public final class Game {
             if (askKind == ASK_START) {
                 startAdventure();
             } else {
-                // a trainee who takes a class cannot go back to being one
+                // the original never lets anyone be a novice again; here every class stays open and one can
                 heroClass = askIndex;
                 buildKit();
                 saveMeta();
@@ -9687,7 +9691,7 @@ public final class Game {
         p.drawImage("SICON", (icon % 16) * 12, (icon / 16) * 12, 12, 12, x + 2, y + 2, 12, 12);
         String name = t.kind.name[lang] + (t.plus != 0 ? (t.plus > 0 ? " +" : " ") + t.plus : "");
         p.drawText(name, x + 21, y + 12, 11, SHADOW);
-        p.drawText(name, x + 20, y + 11, p.textWidth(name, 11) <= 150 ? 11 : 9, t.cursed ? INK_RED : INK);
+        p.drawText(name, x + 20, y + 11, p.textWidth(name, 11) <= 150 ? 11 : 9, t.prefix >= 0 ? INK_GOLD : t.cursed ? INK_RED : INK);
         if (!blue) smallDigits(t.count, x + 190, y + 2, 1);
     }
 
@@ -9718,6 +9722,7 @@ public final class Game {
             }
             art.draw("WND_ITEM", 7, ax + 48, 396);
             art.draw("WND_ITEM", 7, ax + 404, 396);
+            renderPrepInfo();
             return;
         }
         art.drawState("STARTUP", 10, 0, 3, ax + 268, 220);
@@ -9735,6 +9740,16 @@ public final class Game {
         smallDigits(matePoolFull, px + 180, py + 240, 1);
         for (int i = 0; i < 4; i++) {
             if (classOpen(i + 1)) art.drawState("STARTUP", 15 + i, heroClass == i + 1 ? 2 : 0, 3, px + 32, py + 284 + 20 * i);
+        }
+        // not in the original, where nobody can be a novice again (0x46c580)
+        if (heroClass != NOVICE) {
+            // the heading makes room for it: clean stone from the same picture, and the word at the left
+            p.drawImage("ui/STARTUP_01_zh", 31, 264, 148, 19, px + 31, py + 264, 148, 19);
+            p.drawText(Lang.CLASS_HEAD[lang], px + 41, py + 280, 15, 0x90FFFFFF);
+            p.drawText(Lang.CLASS_HEAD[lang], px + 40, py + 279, 15, 0xFF101010);
+            art.drawBlank("STARTUP", 12, 3, px + NOVICE_X, py + NOVICE_Y);
+            String back = Lang.NOVICE_AGAIN[lang];
+            p.drawText(back, px + NOVICE_X + 32 - p.textWidth(back, 12) / 2, py + NOVICE_Y + 15, 12, 0xFF181408);
         }
         // SQUIRE: the points the last adventure earned, spent on three rows, and what they do to its growth
         int sx = ax + 396, sy = 28;
@@ -9764,6 +9779,17 @@ public final class Game {
         }
     }
 
+    /** The button beside the heading of the four classes, inside the STATUS panel. */
+    private static final int NOVICE_X = 118, NOVICE_Y = 263;
+
+    private void askClass(int c) {
+        sound("menu");
+        askKind = ASK_CLASS;
+        askIndex = c;
+        classSheet = new Sheet(p, SHEET_PREFIX[c] + "000");
+        state = ASK_STAIRS;
+    }
+
     private void tapPrep(int tx, int ty) {
         if (tx >= (vw - W) / 2 + 286 && tx < (vw - W) / 2 + 354 && ty >= 20 && ty < 50) {
             openOptions();
@@ -9785,15 +9811,11 @@ public final class Game {
             prepPick = -1;
         } else if (prepItems) {
             tapPrepLists(x, y);
+        } else if (heroClass != NOVICE && x >= 40 + NOVICE_X - 6 && x < 40 + NOVICE_X + 70 && y >= 28 + NOVICE_Y - 6 && y < 312) {
+            askClass(NOVICE);
         } else if (x >= 72 && x < 220 && y >= 312 && y < 392) {
             int c = (y - 312) / 20 + 1;
-            if (classOpen(c) && c != heroClass) {
-                sound("menu");
-                askKind = ASK_CLASS;
-                askIndex = c;
-                classSheet = new Sheet(p, SHEET_PREFIX[c] + "000");
-                state = ASK_STAIRS;
-            }
+            if (classOpen(c) && c != heroClass) askClass(c);
         } else if (x >= 512 && x < 584 && y >= 190 && y < 252) {
             int row = Math.min(2, (y - 192) / 20);
             int[] b = {mate.b0, mate.b1, mate.b2};
@@ -9819,70 +9841,122 @@ public final class Game {
         }
     }
 
-    /** One touch marks a row, a second moves it across (the original moves at one click; its rows are 14 pixels high). */
+    /**
+     * One touch marks a row and shows what the thing is, a second one, or the button under the box, moves it across.
+     * The original moves at one click and tells about a thing at the right button (0x411f80); a finger has only one.
+     */
     private void tapPrepLists(int x, int y) {
-        if (y < 60 || y >= 396) return;
-        int r = (y - 60) / 14;
-        List<Item.Thing> right = prepRight();
-        if (x >= 48 && x < 240) {
-            if (r < prepKit.size()) {
-                // the starting items cannot be changed (0x46c55c)
-                say(Lang.get(lang, Lang.KIT_FIXED));
-                prepPick = -1;
-            } else if (r - prepKit.size() < taking.size()) {
-                if (prepPick == r) {
-                    // one unit of a stack goes back at a time (0x411f80)
-                    Item.Thing u = taking.get(r - prepKit.size()), from = unitOf.get(u);
-                    if (from != null) {
-                        from.count++;
-                        if (--u.count <= 0) {
-                            taking.remove(u);
-                            unitOf.remove(u);
-                            prepPick = -1;
-                        }
-                    } else {
-                        taking.remove(u);
-                        prepPick = -1;
-                    }
-                    sound("menu");
+        Item.Thing shown = prepShown();
+        if (shown != null) {
+            int bx = prepBoxLeft();
+            if (x >= bx - 6 && x < bx + 210) {
+                // the box lies over the other list: its button moves the thing, anywhere else on it closes it
+                if (prepMovable() && x >= bx + 12 && x < bx + 192 && y >= PREP_BOX_Y + 200 && y < PREP_BOX_Y + 252) {
+                    movePicked();
                 } else {
-                    prepPick = r;
-                    sound("menu_move");
-                }
-            }
-        } else if (x >= 404 && x < 596 && r < right.size()) {
-            if (prepPick == 100 + r) {
-                Item.Thing t = right.get(r);
-                if (t.count > 1) {
-                    // a stack gives one unit a touch, gathered into one row on the left (0x411f80)
-                    Item.Thing u = null;
-                    for (Map.Entry<Item.Thing, Item.Thing> e : unitOf.entrySet()) if (e.getValue() == t) u = e.getKey();
-                    if (u == null && prepKit.size() + taking.size() < PACK_SIZE) {
-                        u = sameThing(t);
-                        u.count = 0;
-                        unitOf.put(u, t);
-                        taking.add(u);
-                    }
-                    if (u != null) {
-                        u.count++;
-                        t.count--;
-                    }
-                } else {
-                    if (prepKit.size() + taking.size() < PACK_SIZE) taking.add(t);
                     prepPick = -1;
+                    sound("menu_back");
                 }
-                sound("menu");
-            } else {
-                prepPick = 100 + r;
-                sound("menu_move");
+                return;
             }
         }
+        if (y < 60 || y >= 396) return;
+        int r = (y - 60) / 14, now;
+        if (x >= 48 && x < 240 && r < prepKit.size() + taking.size()) now = r;
+        else if (x >= 404 && x < 596 && r < prepRight().size()) now = 100 + r;
+        else {
+            prepPick = -1;
+            return;
+        }
+        if (now != prepPick) {
+            prepPick = now;
+            sound("menu_move");
+        } else if (prepMovable()) {
+            movePicked();
+        } else {
+            // the starting items cannot be changed (0x46c55c)
+            say(Lang.get(lang, Lang.KIT_FIXED));
+        }
+    }
+
+    private static final int PREP_BOX_Y = 56;
+
+    /** The thing whose row is marked on the preparation screen, or null. */
+    private Item.Thing prepShown() {
+        if (!prepItems || prepPick < 0) return null;
+        List<Item.Thing> l = new ArrayList<>(prepKit);
+        l.addAll(taking);
+        int i = prepPick;
+        if (prepPick >= 100) {
+            l = prepRight();
+            i -= 100;
+        }
+        return i < l.size() ? l.get(i) : null;
+    }
+
+    private boolean prepMovable() { return prepPick >= prepKit.size(); }
+
+    /** The box stands over the list the marked thing is not in, from the left edge of the original's picture. */
+    private int prepBoxLeft() { return prepPick >= 100 ? 42 : 398; }
+
+    private void renderPrepInfo() {
+        Item.Thing t = prepShown();
+        if (t == null) return;
+        int x = (vw - W) / 2 + prepBoxLeft();
+        // everything is known on this screen (0x40a68b), whatever the last adventure knew
+        allKnown = true;
+        renderInfo(t, x, PREP_BOX_Y);
+        allKnown = false;
+        art.drawState("BOTTUN", 5, 0, 3, x + 168, PREP_BOX_Y + 8);
+        if (prepMovable()) button(x + 12, PREP_BOX_Y + 204, 180, 40, Lang.TAKE_ALONG[lang][prepPick >= 100 ? 0 : 1]);
+    }
+
+    /** The marked thing goes across, a stack one unit at a time (0x411f80). */
+    private void movePicked() {
+        if (prepPick < 100) {
+            Item.Thing u = taking.get(prepPick - prepKit.size()), from = unitOf.get(u);
+            if (from != null) {
+                from.count++;
+                if (--u.count <= 0) {
+                    taking.remove(u);
+                    unitOf.remove(u);
+                    prepPick = -1;
+                }
+            } else {
+                taking.remove(u);
+                prepPick = -1;
+            }
+        } else {
+            Item.Thing t = prepShown();
+            boolean room = prepKit.size() + taking.size() < PACK_SIZE;
+            if (t.count > 1) {
+                // gathered into one row on the left
+                Item.Thing u = null;
+                for (Map.Entry<Item.Thing, Item.Thing> e : unitOf.entrySet()) if (e.getValue() == t) u = e.getKey();
+                if (u == null && room) {
+                    u = sameThing(t);
+                    u.count = 0;
+                    unitOf.put(u, t);
+                    taking.add(u);
+                }
+                if (u != null) {
+                    u.count++;
+                    t.count--;
+                }
+            } else {
+                if (room) taking.add(t);
+                prepPick = -1;
+            }
+        }
+        sound("menu");
     }
 
     /** The class-change question (0x40b1e0): the class's own panel, STARTUP frames 23-26, with YES and NO. */
     private void renderClassQuestion() {
         int x = (vw - 440) / 2, y = 114;
-        art.draw("STARTUP", 22 + askIndex, x, y);
+        // the novice's panel is the one of the name entry, with a box for the name
+        art.draw("STARTUP", askIndex == NOVICE ? 19 : 22 + askIndex, x, y);
+        if (askIndex == NOVICE) ink(heroDisplayName(), x + 151, y + 41, 14, INK);
         if (classSheet != null) portrait(classSheet, x + 30, y + 32);
         int line = 0;
         for (String part : Lang.CLASS_ABOUT[lang][askIndex].split("\n")) {
@@ -9891,7 +9965,7 @@ public final class Game {
                 line++;
             }
         }
-        String ask = String.format(Lang.get(lang, heroClass == NOVICE ? Lang.CLASS_ASK_NOVICE : Lang.CLASS_ASK), Lang.CLASSES[lang][askIndex]);
+        String ask = String.format(Lang.get(lang, askIndex == NOVICE ? Lang.CLASS_ASK_NOVICE : Lang.CLASS_ASK), Lang.CLASSES[lang][askIndex]);
         ink(ask, x + (440 - p.textWidth(ask, 13)) / 2, y + 163, 13, INK);
         art.drawState("BOTTUN", 8, 0, 3, x + 146, y + 172);
         art.drawState("BOTTUN", 9, 0, 3, x + 246, y + 172);
@@ -11096,6 +11170,9 @@ public final class Game {
         }
         if (name.startsWith("prep:")) {
             String what = name.substring(5);
+            if (what.equals("novice")) return new int[]{ax + 40 + NOVICE_X + 32, 28 + NOVICE_Y + 10};
+            if (what.equals("move")) return new int[]{ax + prepBoxLeft() + 102, PREP_BOX_Y + 224};
+            if (what.equals("ok")) return new int[]{ax + prepBoxLeft() + 184, PREP_BOX_Y + 22};
             if (what.startsWith("class")) return new int[]{ax + 146, 28 + 284 + 20 * (what.charAt(5) - '1') + 10};
             if (what.startsWith("plus")) return new int[]{ax + 530, 28 + 164 + 20 * (what.charAt(4) - '0') + 10};
             if (what.startsWith("minus")) return new int[]{ax + 566, 28 + 164 + 20 * (what.charAt(5) - '0') + 10};
@@ -11637,7 +11714,7 @@ public final class Game {
     }
 
     /** Break a line of text to a width; Japanese and Chinese break anywhere, English at spaces. */
-    private List<String> wrap(String text, int width, int size) {
+    public List<String> wrap(String text, int width, int size) {
         List<String> lines = new ArrayList<>();
         String rest = text;
         while (p.textWidth(rest, size) > width) {
@@ -11807,8 +11884,11 @@ public final class Game {
         if (it.kind.equipment()) {
             int y0 = y + 88 + 12;
             int value = plusByte(it, cat == Item.WEAPON ? 0 : 1);
-            ink(Lang.get(lang, cat == Item.WEAPON ? Lang.INFO_ATK : Lang.INFO_DEF), x + 13, y0, 11, INK);
-            if (!unknown) ink(String.format("%+d", value), x + 60, y0, 11, INK_GOLD);
+            // the kind's own value stands after the word in the Japanese build ("%s" at 0x4679b8); the Chinese one lost
+            // the %s in translation (0x46c7d0) and never shows it, which is mended here
+            String own = Lang.get(lang, cat == Item.WEAPON ? Lang.INFO_ATK : Lang.INFO_DEF) + " " + (cat == Item.WEAPON ? it.kind.atk : it.kind.def);
+            ink(own, x + 13, y0, 11, INK);
+            if (!unknown) ink(String.format("%+d", value), x + Math.max(60, 13 + p.textWidth(own, 11) + 5), y0, 11, INK_GOLD);
             ink(String.format(Lang.get(lang, Lang.INFO_WEAR), it.durability), x + 115, y0, 11, INK);
             String elem = String.format(Lang.get(lang, Lang.INFO_ELEMENT), Lang.ELEMENT_NAMES[lang][Math.max(0, Math.min(4, it.element))]);
             ink(elem, x + 13, y0 + 16, 11, INK);
@@ -11830,6 +11910,11 @@ public final class Game {
         } else {
             if (it.kind.equipment()) {
                 boolean can = (it.kind.flags & (1 << Math.max(heroClass - 1, 0))) != 0;
+                // not on what is shot or thrown, which the original calls a one-handed sword (0x40ee89)
+                if (cat == Item.WEAPON && (it.kind.id < 2 || it.kind.id > 4)) {
+                    lines.add(String.format(Lang.HANDS[lang][it.kind.twoHanded() ? 1 : 0], Lang.WEAPON_SORTS[lang][it.kind.floorFrame == 1 ? 1 : it.kind.floorFrame == 3 ? 2 : 0]));
+                    colours.add(INK);
+                }
                 lines.add(Lang.CLASSES[lang][heroClass] + ": " + Lang.get(lang, can ? Lang.CAN_EQUIP : Lang.CANNOT_EQUIP));
                 colours.add(INK);
             }
@@ -11844,8 +11929,18 @@ public final class Game {
                 }
             }
         }
+        // a longer English description takes the place of the sort of weapon, which the pictures show too
+        if (cat == Item.WEAPON && !unknown && row + lines.size() > 6) {
+            lines.remove(0);
+            colours.remove(0);
+        }
+        infoCut = Math.max(0, row + lines.size() - 6);
         for (int i = 0; i < lines.size() && row + i < 6; i++) ink(lines.get(i), x + 13, y + 88 + 16 * (row + i) + 12, 11, colours.get(i));
     }
+
+    private int infoCut;
+    /** Test hook: how many lines the last information box had no room for. */
+    public int infoCut() { return infoCut; }
 
     /** The magic correction's text (jump table 0x40f354): the stat and its byte, CHR a flat +5, LUCK (or a byte of 0) "LUCK UP". */
     private String magicCorrection(Item.Thing it) {

@@ -122,6 +122,15 @@ public final class Art {
         write(name(file, frame), state, x, y);
     }
 
+    /** A three-state button without its word, for one of ours in the same stone: the cleaned picture of tools/MakeChinesePictures.java. */
+    public void drawBlank(String file, int frame, int states, int x, int y) {
+        int[] s = size.get(name(file, frame));
+        if (s == null) return;
+        int h = s[1] / states;
+        boolean down = pressed && pressX >= x && pressX < x + s[0] && pressY >= y && pressY < y + h;
+        p.drawImage("ui/" + name(file, frame) + "_zh", 0, down ? 2 * h : 0, s[0], h, x, y, s[0], h);
+    }
+
     /** Part of a frame. */
     public void drawPart(String file, int frame, int sx, int sy, int w, int h, int x, int y) {
         if (size.containsKey(name(file, frame))) p.drawImage("ui/" + name(file, frame), sx, sy, w, h, x, y, w, h);

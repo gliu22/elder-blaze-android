@@ -26,7 +26,7 @@ import local.elderblaze.core.Platform;
  *
  * Usage: Harness <assets folder> <output folder>
  */
-public final class Harness implements Platform {
+public class Harness implements Platform {
     private final File assets;
     private final Map<String, BufferedImage> images = new HashMap<>();
     /** HARNESS_ZOOM=3 draws the frames as large as a phone does, to judge the lettering by. */
@@ -165,7 +165,7 @@ public final class Harness implements Platform {
     }
     @Override public void quit() { quit = true; }
 
-    private void save(Game game, File out, String name) throws Exception {
+    void save(Game game, File out, String name) throws Exception {
         game.render();
         ImageIO.write(frame, "png", new File(out, name));
     }
@@ -5373,7 +5373,9 @@ public final class Harness implements Platform {
         kg2.openPreparation();
         on(kg2, "prep:mode");
         on(kg2, "prep:left1");
-        boolean fixed = kg2.taking().isEmpty();
+        on(kg2, "prep:left1");
+        boolean fixed = kg2.taking().isEmpty() && kg2.recentMessages().contains(Lang.get(kg2.language(), Lang.KIT_FIXED));
+        on(kg2, "prep:ok");
         on(kg2, "prep:right0");
         boolean marked = kg2.taking().isEmpty();
         on(kg2, "prep:right0");
@@ -7221,6 +7223,147 @@ public final class Harness implements Platform {
         return g;
     }
 
+    /** Everything written on the screen since it was last emptied. */
+    private static final class Reader extends Harness {
+        final List<String> written = new java.util.ArrayList<>();
+
+        Reader(File assets) throws Exception { super(assets); }
+
+        @Override public void drawText(String text, int x, int y, int size, int argb) {
+            written.add(text);
+            super.drawText(text, x, y, size, argb);
+        }
+
+        String look(Game g) {
+            written.clear();
+            g.render();
+            return String.join("|", written);
+        }
+    }
+
+    /** The preparation screen tells what a thing in the lists is for (the original: right button, 0x411f80). */
+    private static void stockInfoChecks(String[] args, File out) throws Exception {
+        Reader h = new Reader(new File(args[0]));
+        Item.Table table = new Item.Table(h);
+        int kinds = 0, told = 0, cut = 0, named = 0;
+        String first = "";
+        for (int id = 1; id <= 132; id++) {
+            Game g = new Game(h, 9100 + id);
+            Item.Thing t = g.addToStock(id, 1);
+            // the longest a box can get: a piece with a magic name
+            if (t.kind.equipment()) t.prefix = id % 7;
+            g.openPreparation();
+            on(g, "prep:mode");
+            for (int l = 0; l < 3; l++) {
+                g.setLanguage(l);
+                if (l > 0) on(g, "prep:ok");
+                String before = h.look(g);
+                on(g, "prep:right0");
+                String after = h.look(g);
+                kinds++;
+                String about = table.get(id).desc[l];
+                String start = about == null || about.isEmpty() ? null : g.wrap(about, 180, 11).get(0);
+                boolean ok = start == null ? t.kind.equipment() : after.contains(start) && !before.contains(start);
+                if (t.kind.equipment()) {
+                    int own = t.kind.category == Item.WEAPON ? t.kind.atk : t.kind.def;
+                    ok &= after.contains(Lang.get(l, t.kind.category == Item.WEAPON ? Lang.INFO_ATK : Lang.INFO_DEF) + " " + own);
+                }
+                if (ok) told++;
+                else if (first.isEmpty()) first = " first: " + id + " in " + Lang.NAMES[l] + ": " + after;
+                if (after.contains(table.get(id).name[l]) && !(after + "|").contains("|" + Lang.get(l, Lang.UNIDENTIFIED) + "|")) named++;
+                else System.out.println("  " + id + " " + table.get(id).name[l] + ": " + after);
+                if (g.infoCut() > 0) {
+                    cut++;
+                    System.out.println("  no room for " + g.infoCut() + " lines: " + id + " " + table.get(id).name[l]);
+                }
+            }
+        }
+        check(told == kinds, "a touch on a thing in the stock tells what it is for: " + told + " of " + kinds + first);
+        check(named == kinds, "by its real name, as everything is known on that screen: " + named + " of " + kinds);
+        check(cut == 0, "what is told fits the box in every language: " + cut + " run over");
+
+        Game g = new Game(h, 9101);
+        g.addToStock(10, 1);
+        Item.Thing pile = g.addToStock(Item.FIRST_SCROLL, 3);
+        g.setLanguage(Lang.ZH);
+        g.openPreparation();
+        on(g, "prep:mode");
+        int row = g.stock().indexOf(pile);
+        on(g, "prep:right" + row);
+        h.save(g, out, "99-stock-info.png");
+        on(g, "prep:move");
+        on(g, "prep:move");
+        boolean two = g.taking().size() == 1 && g.taking().get(0).count == 2 && pile.count == 1;
+        on(g, "prep:ok");
+        boolean shut = !h.look(g).contains(Lang.TAKE_ALONG[Lang.ZH][0]);
+        on(g, "prep:left3");
+        h.save(g, out, "99-stock-back.png");
+        on(g, "prep:move");
+        on(g, "prep:move");
+        check(two && shut && g.taking().isEmpty() && pile.count == 3, "the button under the box takes a thing along and puts it back, OK closes the box");
+        int blade = row == 0 ? 1 : 0;
+        on(g, "prep:right" + blade);
+        h.save(g, out, "99-stock-weapon.png");
+        on(g, "prep:right" + blade);
+        check(g.taking().size() == 1 && h.look(g).indexOf(Lang.TAKE_ALONG[Lang.ZH][0]) < 0, "a second touch on the row moves it as before, and the box goes with it");
+        for (int w : new int[]{800, 960}) {
+            g.setViewWidth(w);
+            on(g, "prep:left1");
+            h.save(g, out, "99-stock-" + w + ".png");
+            on(g, "prep:ok");
+        }
+    }
+
+    /** Whoever has taken a class can be a novice again, and take any open class once more. Ours, not the original's. */
+    private static void noviceAgainChecks(String[] args, File out) throws Exception {
+        Reader h = new Reader(new File(args[0]));
+        Game g = new Game(h, 9102);
+        g.openPreparation();
+        for (int l = 0; l < 3; l++) {
+            g.setLanguage(l);
+            check(!h.look(g).contains(Lang.NOVICE_AGAIN[l]), "a novice is not offered to be one: " + Lang.NAMES[l]);
+        }
+        on(g, "prep:novice");
+        boolean still = !g.asking();
+        g.enterCode("FTAWON");
+        int right = 0;
+        for (int c = 1; c <= 4; c++) {
+            on(g, "prep:class" + c);
+            on(g, "yes");
+            boolean took = g.heroClass() == c;
+            on(g, "prep:novice");
+            on(g, "no");
+            took &= g.heroClass() == c;
+            on(g, "prep:novice");
+            on(g, "yes");
+            boolean all = g.heroClass() == Game.NOVICE;
+            for (int o = 1; o <= 4; o++) all &= g.classOpen(o);
+            // it lasts when the app is closed
+            Game again = new Game(h, 9103);
+            if (took && all && again.heroClass() == Game.NOVICE && again.classOpen(c)) right++;
+        }
+        check(still && right == 4, "every class can go back to novice, keeps what it had opened and stays so after a restart: " + right + " of 4");
+        on(g, "prep:class4");
+        on(g, "yes");
+        for (int l = 0; l < 3; l++) {
+            g.setLanguage(l);
+            h.save(g, out, "99-novice-" + l + ".png");
+            on(g, "prep:novice");
+            h.save(g, out, "99-novice-ask-" + l + ".png");
+            on(g, "no");
+        }
+        on(g, "prep:novice");
+        on(g, "yes");
+        on(g, "prep:dungeon");
+        on(g, "yes");
+        settleReady(g);
+        int full = g.hunger();
+        g.setHp(1);
+        g.special();
+        check(g.inDungeon() && g.heroClass() == Game.NOVICE && g.weapon() != null && g.weapon().kind.id == 21 && g.heroHp() > 1 && g.hunger() < full,
+                "and sets out with a novice's things and skill");
+    }
+
     /** The game keeps itself: cut off after any turn, CONTINUE goes on from there; and nothing asks to save. */
     private static void keepChecks(String[] args) throws Exception {
         int cut = 0, same = 0;
@@ -7348,8 +7491,8 @@ public final class Harness implements Platform {
     }
 
     /** The groups of checks that need nothing from each other. SHARE deals them out when they run in parts. */
-    private static final int GROUPS = 54;
-    private static final int[] SHARE = {2, 2, 2, 1, 4, 1, 1, 0, 3, 1, 1, 0, 4, 1, 2, 0, 0, 4, 1, 2, 3, 2, 2, 4, 3, 4, 2, 2, 1, 3, 4, 3, 0, 1, 1, 3, 4, 0, 0, 2, 3, 4, 4, 3, 3, 0, 1, 3, 2, 1, 0, 2, 1, 1};
+    private static final int GROUPS = 55;
+    private static final int[] SHARE = {2, 2, 2, 1, 4, 1, 1, 0, 3, 1, 1, 0, 4, 1, 2, 0, 0, 4, 1, 2, 3, 2, 2, 4, 3, 4, 2, 2, 1, 3, 4, 3, 0, 1, 1, 3, 4, 0, 0, 2, 3, 4, 4, 3, 3, 0, 1, 3, 2, 1, 0, 2, 1, 1, 0};
 
     private static void group(int i, String[] args, File out) throws Exception {
         long began = System.currentTimeMillis();
@@ -7408,6 +7551,7 @@ public final class Harness implements Platform {
             case 51: walkAloneChecks(args); findHeroChecks(args); break;
             case 52: stateLooksChecks(args, out); break;
             case 53: newFloorChecks(args); keepChecks(args); break;
+            case 54: stockInfoChecks(args, out); noviceAgainChecks(args, out); break;
             default: break;
         }
         if (System.getenv("HARNESS_TIMES") != null) System.out.println("TIME  group " + i + " " + (System.currentTimeMillis() - began) + " ms");

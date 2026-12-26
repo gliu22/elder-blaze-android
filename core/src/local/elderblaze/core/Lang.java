@@ -904,7 +904,7 @@ public final class Lang {
         {"No title", "@{j80870,8}", "沒有稱號"},
         {"Set out on the adventure?", "@{j6af64,18}", "@{z6c570,14}"},
         {"Change class to %s?", "%s@{j6afce,26}", "@{z73fdc,8}%s嗎？"},
-        {"A NOVICE who changes class cannot return to it. Change to %s?", "NOVICEには@{j6afa9,16}。%sに@{j6773a,10}", "轉職後就不能變回見習戰士了。@{z73fdc,8}%s嗎？"},
+        {"Become a %s again? Your other classes stay open.", "%sに@{j6b127,8}か？覚えた職業は@{j76138,8}使えます。", "要變回%s嗎？已開放的職業會保留。"},
         {"The starting items cannot be changed.", "@{j6af44,28}", "@{z6c55c,12}變更。"},
         {"Blaze", "@{j676a0,8}", "布雷茲"},
         {"B%dF", "地下%2d階", "地下%2d樓"},
@@ -1325,6 +1325,15 @@ public final class Lang {
             {"FRESH", "SICK", "HIDE", "FLY", "TRAP", "FAST", "DEAD"}, {"不疲", "生病", "隱形", "浮空", "陷阱", "加速", "死亡"}};
 
     private Lang() {}
+
+    /** The button under the box on the preparation screen: from the stock, and back into it. Ours. */
+    public static final String[][] TAKE_ALONG = {{"Take along", "Put back"}, {"@{j6ae34,8}く", "倉庫に戻す"}, {"帶去冒險", "放回庫存"}};
+    /** The way back to the first class, which the original does not have. */
+    public static final String[] NOVICE_AGAIN = {"Novice", "見習いへ", "回見習"};
+    public static final String[] CLASS_HEAD = {"CLASS", "転職", "轉職"};
+    /** What sort of weapon it is (0x46c6e4..0x46c6f8, JP 0x467854..0x467868). */
+    public static final String[][] HANDS = {{"One-handed %s", "Two-handed %s"}, {"片手%s", "両手%s"}, {"單手%s", "雙手%s"}};
+    public static final String[][] WEAPON_SORTS = {{"sword", "axe", "bow"}, {"剣", "斧", "弓"}, {"劍", "斧", "弓"}};
 
     public static String get(int lang, int id) { return TEXT[id][lang]; }
 }
