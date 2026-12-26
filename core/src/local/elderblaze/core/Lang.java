@@ -1313,11 +1313,11 @@ public final class Lang {
             {"石の輪", "星形", "ガラス", "羅針盤", "黒鉄", "矢印"},
             {"石環", "星形", "玻璃", "羅盤", "黑鐵", "箭頭"},
     };
-    /** The menu's entries. */
+    /** The menu's entries; the game saves itself, so leaving asks nothing. */
     public static final String[][] MENU_ITEMS = {
-            {"Save and leave", "Options", "Stick", "Help", "Back to the game"},
-            {"セーブして終了", "オ@{j7c8a8,8}", "スティック", "ヘルプ", "ゲームに戻る"},
-            {"存檔離開", "設定", "搖桿", "說明", "回到遊戲"},
+            {"Options", "Stick", "Help", "Back to the title", "Back to the game"},
+            {"オ@{j7c8a8,8}", "スティック", "ヘルプ", "@{j6b118,8}に戻る", "ゲームに戻る"},
+            {"設定", "搖桿", "說明", "回標題畫面", "回到遊戲"},
     };
 
     /** Small marks for a state with no picture of its own: tireless, sick, unseen, floating, trapped, fast, dead. */

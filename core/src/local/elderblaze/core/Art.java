@@ -66,9 +66,9 @@ public final class Art {
 
     /** The title picture with its menu. */
     public void title(int x) {
-        // the list has a line more than the original's, so it is written over the title without one (tools/MakeTitleMenu.java)
+        // the list has OPTION where the original has CREDIT, so it is written over the title without one (tools/MakeTitleMenu.java)
         p.drawImage("title_zh", 0, 0, Game.W, Game.H, x, 0, Game.W, Game.H);
-        if (!chinese) p.drawImage("title_menu", 0, 0, 240, 150, x + 205, 222, 240, 150);
+        if (!chinese) p.drawImage("title_menu", 0, 0, 240, 136, x + 205, 232, 240, 136);
         write("title", 0, x, 0);
     }
 

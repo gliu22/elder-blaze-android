@@ -5,16 +5,16 @@ import java.util.ArrayDeque;
 import javax.imageio.ImageIO;
 
 /**
- * The title's list with a fifth line, for English and Japanese: java tools/MakeTitleMenu.java assets/img
+ * The title's list with OPTION in the place of CREDIT, for English and Japanese: java tools/MakeTitleMenu.java assets/img
  *
- *   title_menu.png     240x150, clear: NEW GAME, CONTINUE, OPTION, CREDIT, QUIT, one every 29 rows, lifted off title.png;
+ *   title_menu.png     240x136, clear: NEW GAME, CONTINUE, OPTION, QUIT, one every 32 rows as in title.png, which they are lifted off;
  *                      OPTION is put together from CONTINUE's letters, its P being CREDIT's R without the leg
  *   option_lang.png    130x24, LANGUAGE for the options panel, in the manner of the words above it
  *
  * They go over title_zh.png, the title without its list (MakeChinesePictures.java, which also writes the Chinese list).
  */
 public class MakeTitleMenu {
-    static final int W = 240, X = 205, STEP = 29, HIGH = 29;
+    static final int W = 240, X = 205, STEP = 32;
     static BufferedImage title;
 
     static boolean blue(int c) { return (c & 255) > (c >> 16 & 255) + 40; }
@@ -53,12 +53,12 @@ public class MakeTitleMenu {
         System.setProperty("java.awt.headless", "true");
         File img = new File(a[0]);
         title = ImageIO.read(new File(img, "title.png"));
-        BufferedImage o = new BufferedImage(W, 5 * STEP + 5, BufferedImage.TYPE_INT_ARGB);
+        BufferedImage o = new BufferedImage(W, 4 * STEP + 8, BufferedImage.TYPE_INT_ARGB);
         Graphics2D g = o.createGraphics();
         // the letters stand 32 rows apart in the title, from x 228
         int left = 228 - X;
-        int[] from = {232, 264, -1, 296, 328};
-        for (int i = 0; i < 5; i++) if (from[i] > 0) g.drawImage(lift(228, from[i], 194, i == 4 ? 34 : 32), left, STEP * i, null);
+        int[] from = {232, 264, -1, 328};
+        for (int i = 0; i < 4; i++) if (from[i] > 0) g.drawImage(lift(228, from[i], 194, i == 3 ? 34 : 32), left, STEP * i, null);
         BufferedImage row = lift(228, 264, 182, 32), r = lift(228 + 27, 296, 22, 32);
         for (int y = 15; y < 32; y++) for (int x = 11; x < 22; x++) r.setRGB(x, y, 0);
         int x = left + 4, y = 2 * STEP;

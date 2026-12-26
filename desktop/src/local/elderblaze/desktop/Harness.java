@@ -700,9 +700,10 @@ public final class Harness implements Platform {
         }
         // a hasted monster plans its second step from where the first leaves it: two cells nearer, then one
         int twoSteps = 0, thenOne = 0, tries = 0;
-        for (long seed = 7610; seed < 7616; seed++) {
+        for (long seed = 7610; seed < 7622; seed++) {
             Game g = arena(args, seed, walker, 5, null);
-            if (g == null) continue;
+            // somebody met on the floor may stop everything with a question
+            if (g == null || g.adventurer() != null) continue;
             Monster m = g.monsters().get(0);
             m.asleep = false;
             m.hasted = true;
@@ -1815,7 +1816,7 @@ public final class Harness implements Platform {
         for (long seed = 9570; seed < 9590; seed++) {
             Game g = plain(args, seed);
             Monster m = setTarget(g, 18, 2);
-            if (m == null) continue;
+            if (m == null || g.adventurer() != null) continue;
             m.asleep = false;
             m.maxHp = m.hp = 500;
             g.setHp(99);
@@ -3195,8 +3196,6 @@ public final class Harness implements Platform {
         h.save(g, out, "73-zh-items.png");
         for (int i = 0; i < 3 && !g.inDungeon(); i++) g.tap(5, 300);
         settleReady(g);
-        menu(g, "save");
-        h.save(g, out, "75-zh-save.png");
         Game.quickStart = false;
         Harness h2 = new Harness(new File(args[0]));
         Game n = new Game(h2, 9973);
@@ -4594,13 +4593,10 @@ public final class Harness implements Platform {
         menu(g, "option");
         if (g.optionsOpen()) opened++;
         g.tap((936 - 400) / 2 + 250, (Game.H - 320) / 2 + 286);
-        menu(g, "save");
-        if (g.asking()) opened++;
-        on(g, "no");
         menu(g, "help");
         if (g.helpShown()) opened++;
         g.tap(5, 300);
-        check(clear && opened == 6 && g.inDungeon(), "ITEM and MENU work from the top, and OPTION, SAVE and HELP from the menu (" + opened + "); the bottom right corner is floor");
+        check(clear && opened == 5 && g.inDungeon(), "ITEM and MENU work from the top, and OPTION and HELP from the menu (" + opened + "); the bottom right corner is floor");
         // the companion's panel: a tap opens its window with what it has eaten; the stance still works, a touch outside closes it
         g.mate().bagSize = 3;
         on(g, "squire");
@@ -5913,25 +5909,33 @@ public final class Harness implements Platform {
         check(sellAsked && offered > 0 && !g.pack().contains(spare) && g.gold() == before + offered && lies,
                 "putting an item down in the shop sells it (a long sword for " + offered + " G) and it joins the shop's stock");
         check(thanked && !g.asking(), "the shopkeeper's thanks come in the box with the one OK button");
-        // the counter gives the one service the hero's maximum HP selects: 99 HP means the meal
+        // the counter gives the one service the hero's maximum HP selects: 99 HP means the meal; a visit of its own,
+        // as the way to the wares may have led past it
+        Game c = new Game(new Harness(new File(args[0])), 91);
+        c.tap(320, 245);
+        c.addExp(700000);
+        c.goToFloor(5);
+        downStairs(c);
+        c.addGold(200000);
+        Game.boxesCloseThemselves = false;
         int cx = -1, cy = -1;
-        for (int x = 0; x < Dungeon.SIZE; x++) for (int y = 0; y < Dungeon.SIZE; y++) if (g.dungeon().atCounter(x, y)) {
+        for (int x = 0; x < Dungeon.SIZE; x++) for (int y = 0; y < Dungeon.SIZE; y++) if (c.dungeon().atCounter(x, y)) {
             cx = x;
             cy = y;
         }
         // one visit: the keeper's welcome, then the service (0x42fe20)
-        g.setHp(5);
-        int purse = g.gold();
-        walkOnto(g, cx, cy, 4000);
+        c.setHp(5);
+        int purse = c.gold();
+        walkOnto(c, cx, cy, 4000);
         // the welcome is a box of its own (0x42ff78); the offer waits behind it and comes when it is closed
         boolean greeted = false;
-        for (int w : new int[]{Lang.GREET_FEI, Lang.GREET_SAFE, Lang.GREET_BEGINNER}) greeted |= g.told().equals(String.format(Lang.get(0, w), "").substring(2));
-        greeted &= g.boxesWaiting() == 1 && g.question().isEmpty();
-        yes(g);
-        boolean service = greeted && g.asking() && g.question().contains("100") && !g.question().contains(": ");
-        yes(g);
+        for (int w : new int[]{Lang.GREET_FEI, Lang.GREET_SAFE, Lang.GREET_BEGINNER}) greeted |= c.told().equals(String.format(Lang.get(0, w), "").substring(2));
+        greeted &= c.boxesWaiting() == 1 && c.question().isEmpty();
+        yes(c);
+        boolean service = greeted && c.asking() && c.question().contains("100") && !c.question().contains(": ");
+        yes(c);
         Game.boxesCloseThemselves = true;
-        check(service && g.heroHp() == g.heroMaxHp() && g.gold() == purse - 100, "the counter welcomes the hero in a box, then offers a meal for 100 G; it restores the hero");
+        check(service && c.heroHp() == c.heroMaxHp() && c.gold() == purse - 100, "the counter welcomes the hero in a box, then offers a meal for 100 G; it restores the hero");
         downStairs(g);
         check(g.floor() == 6, "the shop's stairs lead on to floor 6: floor " + g.floor());
 
@@ -6174,7 +6178,8 @@ public final class Harness implements Platform {
             g.search();
             for (int i = 0; i < 20; i++) g.tick(16);
         }
-        int bx = g.playerX() - Dungeon.DX[dir], by = g.playerY() - Dungeon.DY[dir];
+        // (sliding along a wall may have turned the hero)
+        int bx = g.playerX() - Dungeon.DX[g.heroFacing()], by = g.playerY() - Dungeon.DY[g.heroFacing()];
         check(g.squire().x == bx && g.squire().y == by, "the companion settles on the tile behind the hero");
         // healer shape: with the order to use abilities, it heals a hurt hero
         int healed = 0, bolts = 0, slept = 0, mended = 0;
@@ -6848,9 +6853,6 @@ public final class Harness implements Platform {
                 on(wg, "title2");
                 wh.save(wg, out, "65-wide-options.png");
                 wg.tap((width - 400) / 2 + 250, (Game.H - 320) / 2 + 286);
-                on(wg, "title3");
-                wh.save(wg, out, "65-wide-credit.png");
-                wg.tap(left + 320, 200);
                 wg.tap(left + 320, 245);
                 wh.save(wg, out, "65-wide-slots.png");
                 wg.tap(left + 320, 246 + 16);
@@ -7174,9 +7176,180 @@ public final class Harness implements Platform {
                 "his free meal comes in a box with YES and NO, and NO feeds the hero just the same: \"" + free + "\"");
     }
 
+    /** A floor as text: its tiles, what stands on it and its stairs. */
+    private static String plan(Dungeon d) {
+        StringBuilder sb = new StringBuilder();
+        for (int x = 0; x < Dungeon.SIZE; x++) for (int y = 0; y < Dungeon.SIZE; y++) sb.append((char) ('0' + d.tile[x][y])).append((char) ('0' + d.decor[x][y]));
+        return sb.append(d.exitX).append(',').append(d.exitY).toString();
+    }
+
+    /** Every adventure has floors of its own, and so has a floor gone back to (0x4428c0, 0x443790). */
+    private static void newFloorChecks(String[] args) throws Exception {
+        java.util.Set<String> plans = new java.util.HashSet<>();
+        int floors = 0;
+        // as the app starts it, with no seed given
+        for (int k = 0; k < 6; k++) {
+            Game g = new Game(new Harness(new File(args[0])));
+            for (int again = 0; again < 2; again++) {
+                if (again > 0) menu(g, "leave");
+                g.tap(320, 245);
+                for (int f : new int[]{1, 2, 3, 26, 61, Game.SHOP, 1}) {
+                    if (f != 1 || g.floor() != 1) g.goToFloor(f);
+                    plans.add(plan(g.dungeon()));
+                    floors++;
+                }
+            }
+        }
+        check(floors == 84 && plans.size() == floors, "no two adventures share a floor, and one gone back to is another: " + plans.size() + " different of " + floors);
+        int bad = 0, none = 0;
+        for (long seed = 0; seed < 400; seed++) {
+            Dungeon d = new Dungeon(new java.util.Random(seed).nextInt() & 0x7fffffffL);
+            if (!d.walkable(d.startX, d.startY) || d.path(d.startX, d.startY, d.exitX, d.exitY).isEmpty()) bad++;
+            if (!d.stamp(Dungeon.HOLY_FIRST)) none++;
+        }
+        check(bad == 0 && none < 40, "on 400 floors taken at random the stairs can be reached: " + bad + " where not");
+    }
+
+    /** What the last save holds, taken up by a new start of the app. */
+    private static Game restart(String[] args, Harness was) throws Exception {
+        Harness h = new Harness(new File(args[0]));
+        h.saved = was.saved;
+        h.meta = was.meta;
+        h.stored.putAll(was.stored);
+        Game g = new Game(h);
+        g.tap(320, 278);
+        return g;
+    }
+
+    /** The game keeps itself: cut off after any turn, CONTINUE goes on from there; and nothing asks to save. */
+    private static void keepChecks(String[] args) throws Exception {
+        int cut = 0, same = 0;
+        String first = "";
+        for (long seed = 5300; seed < 5312; seed++) {
+            Harness h = new Harness(new File(args[0]));
+            Game g = new Game(h, seed);
+            g.tap(320, 245);
+            g.goToFloor(1 + (int) (seed % 9));
+            g.addGold(77);
+            g.learnSecret((int) (seed % 6));
+            // the companion holds two things for the hero
+            for (int id : new int[]{9, 33}) {
+                g.mate().bagSize = 3;
+                g.mate().bag.add(new Item.Thing(new Item.Table(h).get(id)));
+            }
+            for (int t = 0; t < 6 && g.inDungeon(); t++) {
+                g.setHp(g.heroMaxHp());
+                g.search();
+                settleReady(g);
+                g.tick(16);
+            }
+            if (!g.inDungeon() || !g.ready()) continue;
+            cut++;
+            // no pause, no menu: the app is simply gone
+            Game c = restart(args, h);
+            boolean ok = c.inDungeon() && plan(c.dungeon()).equals(plan(g.dungeon())) && c.playerX() == g.playerX() && c.playerY() == g.playerY()
+                    && c.floor() == g.floor() && c.gold() == g.gold() && c.heroHp() == g.heroHp() && c.monsters().size() == g.monsters().size()
+                    && c.mate().bag.size() == 2 && c.mate().bag.get(1).kind.id == 33;
+            // and written down again it says the same, word for word
+            Harness[] again = {new Harness(new File(args[0]))};
+            again[0].saved = h.saved;
+            again[0].meta = h.meta;
+            again[0].stored.putAll(h.stored);
+            String was = String.valueOf(h.saved) + h.stored;
+            Game e = new Game(again[0]);
+            e.tap(320, 278);
+            e.save();
+            ok &= was.equals(String.valueOf(again[0].saved) + again[0].stored);
+            if (ok) same++;
+            else if (first.isEmpty()) first = ", first: seed " + seed;
+        }
+        check(cut >= 6 && same == cut, "cut off without a pause, CONTINUE goes on from the last turn: the floor, the hero, the monsters, what the companion swallowed, the words and the market: "
+                + same + " of " + cut + first);
+
+        // the Elder Blaze taken on a floor that was built without it: the floor stays, and the circle it opened
+        int taken = 0, stays = 0;
+        for (long seed = 5320; seed < 5326; seed++) {
+            Harness h = new Harness(new File(args[0]));
+            Game g = new Game(h, seed);
+            g.tap(320, 245);
+            g.goToFloor(27);
+            for (int tries = 0; tries < 6 && !g.hasBlaze(); tries++) {
+                for (int i = 0; i < g.lyingItems().size(); i++) {
+                    if (g.lyingItems().get(i).kind.id != 0) continue;
+                    int[] at = g.itemPositions().get(i);
+                    g.clearMonsters();
+                    walkOnto(g, at[0], at[1], 4000);
+                    break;
+                }
+            }
+            settleReady(g);
+            if (!g.hasBlaze() || !g.inDungeon() || g.floor() != 27) continue;
+            g.save();
+            taken++;
+            Game c = restart(args, h);
+            if (c.inDungeon() && c.hasBlaze() && plan(c.dungeon()).equals(plan(g.dungeon())) && c.dungeon().circleX == g.dungeon().circleX && c.dungeon().circleX > 0) stays++;
+        }
+        check(taken >= 3 && stays == taken, "after the Elder Blaze is taken CONTINUE comes back to the same floor with its circle home: " + stays + " of " + taken);
+
+        // a save of an older build holds no seed: its floor came from its number
+        Harness h = new Harness(new File(args[0]));
+        Game g = new Game(h, 5330);
+        g.tap(320, 245);
+        String[] f = h.saved.split("\\|", -1);
+        String state = f[7], head = state.substring(0, state.indexOf('~'));
+        String[] v = head.split(",");
+        Dungeon old = new Dungeon(1001L);
+        v[0] = "0";
+        v[2] = "" + old.startX;
+        v[3] = "" + old.startY;
+        StringBuilder sb = new StringBuilder(v[0]);
+        for (int i = 1; i < 14; i++) sb.append(',').append(v[i]);
+        f[7] = sb + state.substring(state.indexOf('~'));
+        h.saved = String.join("|", java.util.Arrays.copyOf(f, 8));
+        Game c = restart(args, h);
+        check(c.inDungeon() && plan(c.dungeon()).equals(plan(old)) && c.playerX() == old.startX, "a game saved by an older build goes on, on the floor it was on");
+
+        // a window over the dungeon is no hindrance to a save on leaving the app; a question is, as its answer is to come
+        g = new Game(h = new Harness(new File(args[0])), 5331);
+        g.tap(320, 245);
+        g.clearMonsters();
+        settleReady(g);
+        int kept = 0;
+        for (String window : new String[]{"menu", "status", "squire", "item", "map"}) {
+            on(g, window);
+            h.saved = null;
+            boolean open = !g.inDungeon();
+            g.save();
+            if (open && h.saved != null) kept++;
+            g.tap(5, 300);
+            if (!g.inDungeon()) g.tap(5, 300);
+        }
+        check(kept == 5, "leaving the app with a window open saves too: " + kept + " of 5 windows");
+
+        // back to the title: no question, no music left over, and CONTINUE takes it up
+        g = new Game(h = new Harness(new File(args[0])), 5332);
+        g.tap(320, 245);
+        g.clearMonsters();
+        settleReady(g);
+        int x = g.playerX(), y = g.playerY();
+        menu(g, "leave");
+        boolean out = !g.inDungeon() && !g.asking() && "audio/eb01.mid".equals(h.music) && !g.menuOpen();
+        g.save();
+        g.tap(320, 278);
+        check(out && g.inDungeon() && g.playerX() == x && g.playerY() == y, "the menu goes back to the title at once and CONTINUE takes the game up again");
+        // the title's list: four lines, the last of them QUIT
+        boolean words = Lang.MENU_ITEMS[0].length == 5;
+        for (String[] row : Lang.MENU_ITEMS) for (String one : row) words &= !one.contains("Save") && !one.contains("セーブ") && !one.contains("存檔");
+        g = new Game(h = new Harness(new File(args[0])), 5333);
+        for (int py = 215; py < 232; py++) g.tap(320, py);
+        boolean above = !g.inDungeon() && !h.quit;
+        on(g, "title3");
+        check(words && above && h.quit, "the title has four lines, the last of them QUIT, and the menu has no save");
+    }
+
     /** The groups of checks that need nothing from each other. SHARE deals them out when they run in parts. */
-    private static final int GROUPS = 53;
-    private static final int[] SHARE = {2, 2, 2, 1, 4, 1, 1, 0, 3, 1, 1, 0, 4, 1, 2, 0, 0, 4, 1, 2, 3, 2, 2, 4, 3, 4, 2, 2, 1, 3, 4, 3, 0, 1, 1, 3, 4, 0, 0, 2, 3, 4, 4, 3, 3, 0, 1, 3, 2, 1, 0, 2, 1};
+    private static final int GROUPS = 54;
+    private static final int[] SHARE = {2, 2, 2, 1, 4, 1, 1, 0, 3, 1, 1, 0, 4, 1, 2, 0, 0, 4, 1, 2, 3, 2, 2, 4, 3, 4, 2, 2, 1, 3, 4, 3, 0, 1, 1, 3, 4, 0, 0, 2, 3, 4, 4, 3, 3, 0, 1, 3, 2, 1, 0, 2, 1, 1};
 
     private static void group(int i, String[] args, File out) throws Exception {
         long began = System.currentTimeMillis();
@@ -7234,6 +7407,7 @@ public final class Harness implements Platform {
             case 50: causeFirstChecks(args, out); break;
             case 51: walkAloneChecks(args); findHeroChecks(args); break;
             case 52: stateLooksChecks(args, out); break;
+            case 53: newFloorChecks(args); keepChecks(args); break;
             default: break;
         }
         if (System.getenv("HARNESS_TIMES") != null) System.out.println("TIME  group " + i + " " + (System.currentTimeMillis() - began) + " ms");
@@ -7288,10 +7462,6 @@ public final class Harness implements Platform {
         h.save(game, out, "98-title-ja.png");
         game.tap(320, 280);
         h.save(game, out, "2-title-no-save.png");
-        on(game, "title3");
-        h.save(game, out, "3-credit.png");
-        game.tap(10, 10);
-
         game.tap(320, 245);
         check(game.inDungeon(), "NEW GAME enters the dungeon");
         game.clearMonsters();   // the movement checks below want an empty floor
@@ -7300,7 +7470,7 @@ public final class Harness implements Platform {
 
         // walk two tiles by tapping there, in whichever direction is open from the start
         int sx = game.playerX(), sy = game.playerY();
-        int way = twoOpenSteps(new Dungeon(1001L), sx, sy);
+        int way = twoOpenSteps(game.dungeon(), sx, sy);
         int ddx = Dungeon.DX[way], ddy = Dungeon.DY[way];
         game.tap(Game.W / 2 + 2 * (ddx - ddy) * 32, Game.H / 2 + 20 + 2 * (ddx + ddy) * 16);
         for (int i = 0; i < 8; i++) game.tick(16);
@@ -7311,14 +7481,14 @@ public final class Harness implements Platform {
         h.save(game, out, "6-arrived.png");
 
         // walk to the exit and check the floor changes
-        Dungeon probe = new Dungeon(1001L);
+        Dungeon probe = game.dungeon();
         check(!probe.path(probe.startX, probe.startY, probe.exitX, probe.exitY).isEmpty(), "exit is reachable on floor 1");
         game.walkTo(probe.exitX, probe.exitY);
         boolean changed = false;
         for (int i = 0; i < 4000 && !changed; i++) {
             game.tick(16);
             if (i == 60) h.save(game, out, "7-toward-exit.png");
-            changed = game.playerX() == new Dungeon(1002L).startX && game.playerY() == new Dungeon(1002L).startY;
+            changed = game.floor() == 2 && game.playerX() == game.dungeon().startX && game.playerY() == game.dungeon().startY;
         }
         check(changed, "stepping on the exit starts floor 2");
         h.save(game, out, "8-floor-2.png");
@@ -7326,10 +7496,9 @@ public final class Harness implements Platform {
         game.touchDown(game.spot("padsearch")[0], game.spot("padsearch")[1]);
         game.touchUp();
         h.save(game, out, "9-search-message.png");
-        menu(game, "save");
-        on(game, "yes");
+        menu(game, "leave");
         check(!game.inDungeon(), "Menu returns to the title");
-        on(game, "title4");
+        on(game, "title3");
         check(h.quit, "QUIT asks the platform to quit");
 
         // direction pad: the original's star in the bottom-left corner
@@ -7339,7 +7508,7 @@ public final class Harness implements Platform {
         pg.setStickAims(false);   // the stick that walks; the other is looked at in aimStickChecks
         pg.clearMonsters();
         int bx = pg.playerX(), by = pg.playerY();
-        int pway = twoOpenSteps(new Dungeon(1001L), bx, by);
+        int pway = twoOpenSteps(pg.dungeon(), bx, by);
         pg.touchDown(pg.spot("pad" + pway)[0], pg.spot("pad" + pway)[1]);   // the pad's gem for that direction
         check(pg.playerX() == bx && pg.playerY() == by, "pad: touching the pad is not treated as a tap on the map");
         for (int i = 0; i < 31; i++) pg.tick(16);             // about 500 ms: two steps done, third under way
@@ -7394,8 +7563,7 @@ public final class Harness implements Platform {
                 "wide screen: tap one tile to the right walks there: " + wx + "," + wy + " -> "
                         + wideGame.playerX() + "," + wideGame.playerY());
         w.save(wideGame, out, "11-wide-dungeon.png");
-        menu(wideGame, "save");
-        on(wideGame, "yes");
+        menu(wideGame, "leave");
         check(!wideGame.inDungeon(), "wide screen: Menu button works");
 
         // items: rolled as the original does, picked up by walking over them
@@ -7599,7 +7767,7 @@ public final class Harness implements Platform {
         Monster sq = qg.squire();
         check(sq != null && Math.max(Math.abs(sq.x - qg.playerX()), Math.abs(sq.y - qg.playerY())) == 1,
                 "the companion starts next to the hero");
-        Dungeon qd = new Dungeon(1001L);
+        Dungeon qd = qg.dungeon();
         // walk part of the way to the exit, then stand still
         qg.walkTo(qd.exitX, qd.exitY);
         int farthest = 0;
@@ -7653,8 +7821,7 @@ public final class Harness implements Platform {
         Item.Thing carried = hg.giveItem(9);
         hg.useItem(hg.pack().indexOf(carried));
         for (int i = 0; i < 40; i++) hg.tick(16);
-        menu(hg, "save");
-        on(hg, "yes");
+        menu(hg, "leave");
         String kept = hh.saved;
         check(kept != null, "leaving through Menu saves the game");
         Harness lh = new Harness(new File(args[0]));
@@ -7748,8 +7915,7 @@ public final class Harness implements Platform {
             settleReady(wg);
             for (String line : wg.recentMessages()) if (line.contains(hungry)) lines++;
             wg.setFullness(305);
-            menu(wg, "save");
-            on(wg, "yes");
+            menu(wg, "leave");
             Harness ch = new Harness(new File(args[0]));
             ch.saved = wh.saved;
             Game cg = new Game(ch, 78);

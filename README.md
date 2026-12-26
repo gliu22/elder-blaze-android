@@ -59,7 +59,7 @@
 
 - 左邊搖桿：轉向；點中間：搜尋
 - 「移動」：往面對的方向走；「攻擊」：攻擊前方的敵人
-- 右上角「選單」：存檔、設定、搖桿、說明
+- 右上角「選單」：設定、搖桿、說明、回標題畫面；遊戲會自動存檔
 
 ### 說明
 
@@ -126,7 +126,7 @@ Please do not publish or share the APK you build: it contains the original game'
 
 - Stick on the left: turn; tap its middle: search
 - MOVE: walk the way you face; ATTACK: strike the enemy in front
-- MENU at the top right: save, options, stick, help
+- MENU at the top right: options, stick, help, back to the title; the game saves itself
 
 To change the language, open 設定 on the first screen.
 

@@ -418,9 +418,9 @@ public class MakeChinesePictures {
         for (int i = 0; i < w; i++) for (int j = 0; j < h; j++) for (int p = -2; p <= 2; p++) for (int q = -2; q <= 2; q++)
             if (i + p >= 0 && i + p < w && j + q >= 0 && j + q < h && m[i + p][j + q]) n[i][j] = true;
         grainy(b, x, y, n, 0);
-        String[] text = {"新遊戲", "繼續遊戲", "設定", "製作人員", "離開遊戲"};
-        // five lines where the original has four: 設定 stands among them (MakeTitleMenu.java does it for the English)
-        for (int i = 0; i < 5; i++) label("title", 0, text[i], 205, 223 + 29 * i, 240, 29, 25, Style.BLUE, 0, i == 2 ? 14 : 4);
+        String[] text = {"新遊戲", "繼續遊戲", "設定", "離開遊戲"};
+        // four lines as in the original, 設定 in the place of the makers' names (MakeTitleMenu.java does it for the English)
+        for (int i = 0; i < 4; i++) label("title", 0, text[i], 205, 232 + 32 * i, 240, 32, 25, Style.BLUE, 0, i == 2 ? 14 : 4);
     }
 
     static void help(BufferedImage zh) throws Exception {

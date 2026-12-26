@@ -875,6 +875,17 @@ public final class Dungeon {
         holyX = holyY = -1;
     }
 
+    /** Whether the return circle is the full nine tiles. */
+    public boolean circleWhole() { return circleX > 0 && tile[circleX - 1][circleY - 1] == CIRCLE_FIRST; }
+
+    /** The full return circle again round a given middle, as a save has it. */
+    public void circleOver(int x, int y) {
+        for (int dy = 0; dy < 3; dy++)
+            for (int dx = 0; dx < 3; dx++) tile[x - 1 + dx][y - 1 + dy] = CIRCLE_FIRST + dy * 3 + dx;
+        circleX = x;
+        circleY = y;
+    }
+
     /** When there is no room for the full circle: just its middle tile, on a given cell. */
     public void circleAt(int x, int y) {
         tile[x][y] = CIRCLE_FIRST + 4;

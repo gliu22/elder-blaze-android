@@ -534,7 +534,7 @@ public final class Game {
     private static final String[][] TILE_SETS = {{"BGA0", "BGA2", "BGA1"}, {"BGB0", "BGB1", "BGB2"},
             {"BGC1", "BGC0", "BGC0"}, {"BGD0", "BGD1", "BGD2"}, {"BGE1", "BGE0", "BGE0"}, {"BGF0", "BGF1", "BGF2"}};
 
-    private static final int TITLE = 0, CREDIT = 1, DUNGEON = 2, SOUND_TEST = 3, INVENTORY = 4, ASK_STAIRS = 5,
+    private static final int TITLE = 0, DUNGEON = 2, SOUND_TEST = 3, INVENTORY = 4, ASK_STAIRS = 5,
             RESULT = 6, ENDING = 7, RANKING = 8, SPELLS = 9, STOCK = 10, DYING = 11, STATUS_WND = 12, SQUIRE_WND = 13, PREP = 14;
     private static final int DEATH_MS = 1700;
     private long deathAt;
@@ -614,6 +614,15 @@ public final class Game {
     private int defMod, dexMod, intMod, aglMod;
     private final Monster.Table monsterTable;
     private final Random rnd;
+    /**
+     * What each floor is built from. The original starts its random numbers from the time of day (0x4428c0) and gives
+     * every floor it builds a fresh seed (0x4437aa, 0x4437b5), so no two adventures share a floor and one gone back
+     * to is another floor. It has a generator of its own here, so that a test's dice do not depend on the floor.
+     */
+    private final Random floorDice;
+    /** The seed this floor was built from and whether the Elder Blaze was carried when it was; a save keeps both. */
+    private long builtFrom;
+    private boolean builtBlaze;
     /** The mini-map: which tiles have been seen on this floor, and what potions and scrolls have revealed. */
     private final boolean[][] seen = new boolean[Dungeon.SIZE][Dungeon.SIZE];
     private boolean detectMonsters, detectItems, detectFood, showMap = true;
@@ -660,6 +669,7 @@ public final class Game {
     public Game(Platform platform, long seed) {
         p = platform;
         rnd = new Random(seed);
+        floorDice = new Random(~seed);
         useTileSet("BGA0");
         hero = heroSheet();
         bars = new Sheet(p, "BAR_FRM");
@@ -857,6 +867,7 @@ public final class Game {
         tickOn(ms);
         // once everyone has acted and the hero may act again, note whether a marked monster is left
         if (state == DUNGEON && !busy()) marksLeft = anyMarked();
+        keepGame();
     }
 
     private void tickOn(int ms) {
@@ -1277,23 +1288,34 @@ public final class Game {
         // is down); a return circle on every floor once the Elder Blaze is carried (0x443790).
         boolean blaze = hasBlaze();
         boolean holy = floor < 100 && (heroClass != NOVICE || rnd(2) == 0) && rr(1, squireAlive() ? 60 : 20) <= 10;
-        // a floor taken up again by CONTINUE is built the same way it was first built (the layout follows from
-        // the floor and these two choices), then its state as left is laid back over it
+        // a floor taken up again by CONTINUE is built from the seed it was first built from, then its state as left
+        // is laid back over it
         String restore = pendingFloor;
         pendingFloor = null;
-        if (restore != null) holy = restore.startsWith("1");
-        holyHere = holy;
+        String[] was = restore == null ? new String[0] : restore.substring(0, restore.indexOf('~')).split(",");
+        if (restore != null) holy = was[0].equals("1");
+        if (was.length > 15) blaze = was[15].equals("1");
         int layout = floor == 61 ? Dungeon.TWO_ROOMS : floor == SHOP ? Dungeon.SHOP_LAYOUT : floor == TEMPLE ? Dungeon.TEMPLE_LAYOUT : Dungeon.NORMAL;
         map = null;
         // no stairs on the bottom floor, nor on any floor built while the Elder Blaze is carried (0x43b4f0)
         boolean stairs = floor != 61 && !blaze;
-        for (int k = 0; k < 40 && map == null; k++) {
-            Dungeon d = new Dungeon(1000L + floor + 7919L * k + (blaze ? 500000 : 0) + (floor >= SHOP ? 31L * savedFloor : 0), layout, stairs);
+        // a floor with no room for its circle is given up and another built, up to a thousand times (0x443790)
+        for (int k = 0; k < 1000 && map == null; k++) {
+            if (was.length > 14) builtFrom = Long.parseLong(was[14]);
+            // saved by an older build, whose floors came from their number alone
+            else if (restore != null) builtFrom = 1000L + floor + 7919L * k + (blaze ? 500000 : 0) + (floor >= SHOP ? 31L * savedFloor : 0);
+            else builtFrom = floorDice.nextInt() & 0x7fffffffL;
+            Dungeon d = new Dungeon(builtFrom, layout, stairs);
             if (holy && !d.stamp(Dungeon.HOLY_FIRST)) continue;
             if (blaze && !d.stamp(Dungeon.CIRCLE_FIRST)) continue;
             map = d;
         }
-        if (map == null) map = new Dungeon(1000L + floor, layout, stairs);
+        if (map == null) {
+            map = new Dungeon(builtFrom, layout, stairs);
+            holy = false;
+        }
+        holyHere = holy;
+        builtBlaze = blaze;
         if (floor == TEMPLE) map.setGems(0x1e & ~unlocked);
         holyUsed = false;
         holyFadesAt = -1;
@@ -1876,9 +1898,36 @@ public final class Game {
         return sb.toString();
     }
 
-    /** Write the hero's progress. The floor itself is rebuilt from its number. */
+    /** Out in the dungeon, with at most a window open over it; a question or a talk is not, as its answer is still to come. */
+    private boolean exploring() {
+        int s = state == OPTIONS ? optFrom : state;
+        return s == DUNGEON || s == INVENTORY || s == STATUS_WND || s == SQUIRE_WND || s == SPELLS || s == MAPVIEW
+                || s == STICK_SET || s == MENU_WND;
+    }
+
+    /** The turn of the last save, and when it was written. */
+    private int savedTurn = -1;
+    private long savedAt;
+
+    /**
+     * The game keeps itself: after every turn, once everyone has acted and nothing is playing out. On a long walk
+     * every other second will do. Leaving the app saves too, so this only matters when the app is cut off.
+     */
+    private void keepGame() {
+        if (state != DUNGEON || turns == savedTurn || busy() || !waiting.isEmpty()) return;
+        if (squire != null && squire.dyingAt >= 0) return;
+        if (walking && clock - savedAt < 2000 && clock >= savedAt) return;
+        save();
+    }
+
+    /**
+     * Write the game down as it stands, the hero, the floor and what is remembered between adventures (the
+     * original's file holds it all, 0x4110d0). Not while the hero is falling, to the floor below or for good.
+     */
     public void save() {
-        if (state != DUNGEON && state != INVENTORY) return;
+        if (map == null || !exploring() || heroHp <= 0 || fallAt >= 0 || dieAt >= 0) return;
+        savedTurn = turns;
+        savedAt = clock;
         StringBuilder sb = new StringBuilder("v10|");
         int[] nums = {floor, heroHp, heroMaxHp, level, exp, hng, ch, turns, gold, atkMod, luck,
                 sureHit ? 1 : 0, dodgeAll ? 1 : 0, doubleExp ? 1 : 0, defMod, dexMod, intMod, aglMod,
@@ -1906,8 +1955,18 @@ public final class Game {
         for (int id = Item.FIRST_RING; id < 130; id++) sb.append(id == Item.FIRST_RING ? "" : ",").append(lookOf[id]);
         sb.append('|');
         for (int id = Item.FIRST_RING; id < 130; id++) sb.append(kindKnown[id] ? '1' : '0');
-        sb.append('|').append(floorState());
+        sb.append('|').append(floorState()).append('|');
+        // what the companion has swallowed, the day's market and the words learned
+        for (int i = 0; i < mate.bag.size(); i++) {
+            Item.Thing t = mate.bag.get(i);
+            sb.append(i == 0 ? "" : ";").append(t.known ? 1 : 0).append(',').append(pack(t));
+        }
+        int words = 0;
+        for (int k = 0; k < secret.length; k++) if (secret[k]) words |= 1 << k;
+        sb.append('|').append(join(new int[]{dearCategory, cheapCategory, dearKind, cheapKind, words}));
         p.store(gameKey(), sb.toString());
+        // the regard of the people met, the monsters beaten and the title belong to the same moment
+        if (!metaText().equals(p.fetch(metaKey()))) saveMeta();
     }
 
     /** Restore saved progress and start at the top of the saved floor. */
@@ -2026,6 +2085,22 @@ public final class Game {
             }
             // the floor as it was left, a shop or the temple too (the original's save holds the whole map, 0x4110d0)
             pendingFloor = f.length > 7 && !f[7].isEmpty() ? f[7] : null;
+            if (f.length > 9) {
+                if (!f[8].isEmpty()) {
+                    for (String one : f[8].split(";")) {
+                        Item.Thing t = unpack(one.substring(2));
+                        if (t == null) continue;
+                        t.known = one.charAt(0) == '1';
+                        mate.bag.add(t);
+                    }
+                }
+                String[] m = f[9].split(",");
+                dearCategory = Integer.parseInt(m[0]);
+                cheapCategory = Integer.parseInt(m[1]);
+                dearKind = Integer.parseInt(m[2]);
+                cheapKind = Integer.parseInt(m[3]);
+                for (int k = 0; k < secret.length; k++) secret[k] = (Integer.parseInt(m[4]) >> k & 1) != 0;
+            }
             // a shop or temple saved by an older build, which kept no floor there: go on to the floor below it
             if (floor >= SHOP && pendingFloor == null) floor = Math.max(1, savedFloor);
             return floor >= 1 && heroHp > 0;
@@ -6688,6 +6763,14 @@ public final class Game {
         npcWalked = npcSure = 0;
     }
 
+    /** What it is on its way to: a cell, or -1 for the hero, who moves. Where it has been counts for one goal only. */
+    private int npcGoal = -1;
+
+    private void npcMakesFor(int goal) {
+        if (goal != npcGoal) npcForgetsWay();
+        npcGoal = goal;
+    }
+
     private void npcStep(int dir) {
         int nx = npc.x + Dungeon.DX[dir], ny = npc.y + Dungeon.DY[dir];
         if (occupant(nx, ny) != 0) return;
@@ -6729,7 +6812,10 @@ public final class Game {
             npc.wayY = npc.y;
             route(npc, tx, ty, ahead & 7);
         }
-        if (ahead >= 0 && npcCircles(tx, ty) && npcShortest(tx, ty)) return;
+        if (ahead >= 0) {
+            npcMakesFor(-1);
+            if (npcCircles(tx, ty) && npcShortest(tx, ty)) return;
+        }
         npcGo();
     }
 
@@ -6768,7 +6854,7 @@ public final class Game {
     }
 
     /**
-     * Whether somebody on the way to the hero goes round in circles: back on a cell it left within the last LOOP turns
+     * Whether somebody on the way to the hero or to a wanderer's goal goes round in circles: back on a cell it left within the last LOOP turns
      * and no nearer than it was there. The original's planner can swing between two waypoints for ever (its own code
      * never arrives on 9 of 120 floors); from here on it takes the shortest way until it should have arrived. Ours.
      */
@@ -6818,10 +6904,15 @@ public final class Game {
             npc.targetX = npc.wayX = npc.x;
             npc.targetY = npc.wayY = npc.y;
         }
-        if (npc.x != npc.targetX || npc.y != npc.targetY) {
+        // a goal somebody stands on is as good as reached from beside it: there is no getting onto it, and the
+        // original's walker goes round and round it until they move (ours)
+        boolean there = Math.max(Math.abs(npc.x - npc.targetX), Math.abs(npc.y - npc.targetY)) == 1 && someoneOn(npc.targetX, npc.targetY);
+        if (!there && (npc.x != npc.targetX || npc.y != npc.targetY)) {
             // bound the way it last went itself (0x428ee6 passes its own +0x120)
             if (npc.x == npc.wayX && npc.y == npc.wayY) route(npc, npc.targetX, npc.targetY, npc.facing & 7);
             npcSettle();
+            npcMakesFor(npc.targetX * Dungeon.SIZE + npc.targetY);
+            if (npcCircles(npc.targetX, npc.targetY) && npcShortest(npc.targetX, npc.targetY)) return;
             npcGo();
             return;
         }
@@ -6840,6 +6931,8 @@ public final class Game {
                         if (cx == npc.x && cy == npc.y) continue;
                         // a full pack leaves it lying: walking to it would only lead back and forth (ours)
                         if (t.kind.category != Item.GOLD && npcPack.size() >= PACK_SIZE) continue;
+                        // nor can one with somebody standing on it be had (ours)
+                        if (someoneOn(cx, cy)) continue;
                         npcToward(cx, cy, true, -1);
                         return;
                     }
@@ -6853,6 +6946,9 @@ public final class Game {
         npcSettle();
         npcGo();
     }
+
+    /** The hero, the companion or a monster on a cell. */
+    private boolean someoneOn(int x, int y) { return x == px && y == py || squireAt(x, y) || monsterAt(x, y) != null; }
 
     private int lyingIndex(int x, int y) {
         for (int i = 0; i < lyingAt.size(); i++) if (lyingAt.get(i)[0] == x && lyingAt.get(i)[1] == y) return i;
@@ -8280,7 +8376,7 @@ public final class Game {
     private int savedFloor;
     private boolean selling;
     private static final int ASK_BLAZE = 11;
-    private static final int ASK_SELL = 4, ASK_SAVE = 5, ASK_START = 6, ASK_CLASS = 7;
+    private static final int ASK_SELL = 4, ASK_START = 6, ASK_CLASS = 7;
     /** Buying or selling: 0 the first question, 1 the price; how many times the keeper will still give way; what is being sold. */
     private int dealStage, dealSteps;
     private Item.Thing sellItem;
@@ -8933,14 +9029,6 @@ public final class Game {
             return;
         }
         state = DUNGEON;
-        if (askKind == ASK_SAVE) {
-            if (choice != 0) return;
-            save();
-            state = TITLE;
-            letGo();
-            music("audio/eb01.mid");
-            return;
-        }
         if (askKind == ASK_NPC) {
             npcAnswer(choice);
             return;
@@ -9038,7 +9126,6 @@ public final class Game {
 
     /** What the open question says; a deal in the shop adds what the hero carries (0x40fa10). */
     private String questionText() {
-        if (askKind == ASK_SAVE) return Lang.get(lang, Lang.SAVE_ASK);
         if (askKind == ASK_OVERWRITE) return Lang.get(lang, Lang.OVERWRITE);
         if (askKind == ASK_CD) return Lang.get(lang, Lang.CD_ASK);
         if (askKind == ASK_START) return Lang.get(lang, Lang.START_ASK);
@@ -9240,7 +9327,8 @@ public final class Game {
         }
     }
 
-    private void saveMeta() {
+    /** What is remembered between adventures, as it is written down. */
+    private String metaText() {
         StringBuilder sb = new StringBuilder("m2|").append(bestDepth).append('|');
         for (int i = 0; i < ranking.size(); i++) {
             int[] r = ranking.get(i);
@@ -9263,8 +9351,11 @@ public final class Game {
         sb.append('|').append(title).append('|').append(adventures).append('|');
         for (int i = 0; i < 44; i++) sb.append(i == 0 ? "" : ",").append(kills[i]);
         // the names given on the name entry screen
-        sb.append('|').append(hex(heroName)).append('|').append(hex(squireName));
-        p.store(metaKey(), sb.toString());
+        return sb.append('|').append(hex(heroName)).append('|').append(hex(squireName)).toString();
+    }
+
+    private void saveMeta() {
+        p.store(metaKey(), metaText());
         slotMask |= 1 << (slot - 1);
         saveConfig();
     }
@@ -10299,7 +10390,6 @@ public final class Game {
         else if (state == OPTIONS) touchOptions(x, y, true);
         else if (state == PROLOGUE) return;
         else if (state == INVENTORY) tapInventory(x, y);
-        else if (state == CREDIT) state = TITLE;
         else if (state == ENDING) touchEnding();
         else if (state == RESULT) {
             showLast = true;
@@ -10324,8 +10414,8 @@ public final class Game {
     private void tapTitle(int x, int y) {
         x -= (vw - W) / 2;
         if (x < 215 || x > 430) return;
-        // five lines, 29 apart: the original's four and, in their middle, the options its ranking and option buttons gave way to
-        int line = y < 223 ? -1 : (y - 223) / 29;
+        // four lines where the original has its four; the options its buttons along the top gave way to stand where CREDIT did
+        int line = y < 232 ? -1 : (y - 232) / 32;
         if (line == 0) {
             // NEW GAME: the slot panel, then name entry and the prologue (0x40c377)
             if (quickStart) {
@@ -10341,9 +10431,6 @@ public final class Game {
         } else if (line == 2) {
             openOptions();
         } else if (line == 3) {
-            sound("menu");
-            state = CREDIT;
-        } else if (line == 4) {
             p.quit();
         }
     }
@@ -10506,8 +10593,6 @@ public final class Game {
         } else if (state == INVENTORY) {
             renderDungeon();
             renderInventory();
-        } else if (state == CREDIT) {
-            p.drawImage("credit", 0, 0, W, H, artX, 0, W, H);
         } else if (state == ENDING) {
             renderEnding();
         } else if (state == RESULT) {
@@ -10912,10 +10997,10 @@ public final class Game {
                 : (mf & Companion.FROZEN) != 0 ? 4 : (mf & Companion.BLIND) != 0 ? 5 : mateHeldBy != null ? 3 : 0;
     }
 
-    // ----- the menu: save, options, the stick, help -----
+    // ----- the menu: options, the stick, help, back to the title -----
 
     private static final int MENU_WND = 21;
-    private static final int MENU_SAVE = 0, MENU_OPTION = 1, MENU_STICK = 2, MENU_HELP = 3, MENU_BACK = 4;
+    private static final int MENU_OPTION = 0, MENU_STICK = 1, MENU_HELP = 2, MENU_TITLE = 3, MENU_BACK = 4;
 
     public boolean menuOpen() { return state == MENU_WND; }
 
@@ -10943,10 +11028,12 @@ public final class Game {
                 return;
             }
             sound("menu");
-            if (i == MENU_SAVE) {
-                // SAVE asks first (0x4117a0)
-                askKind = ASK_SAVE;
-                state = ASK_STAIRS;
+            if (i == MENU_TITLE) {
+                // the original's SAVE asks and writes (0x4117a0); here the game keeps itself and CONTINUE takes it up as it was
+                save();
+                state = TITLE;
+                letGo();
+                music("audio/eb01.mid");
             } else if (i == MENU_STICK) state = STICK_SET;
             else helpShown = true;
             return;
@@ -10979,7 +11066,7 @@ public final class Game {
 
     /**
      * Where a control is on the screen just now, for the tests and for nothing else: its middle.
-     * Names: map, slot0..slot6, status, option, save, squire, item, help, movestick, padsearch; squire-, squire+, eaten;
+     * Names: map, slot0..slot6, status, option, leave, squire, item, help, movestick, padsearch; squire-, squire+, eaten;
      * yes, no, mid (the question's buttons, by what they answer); row0..row23, sort, page, cmd0.. (the item
      * window); list0.. (a drop-down's rows).
      */
@@ -11023,14 +11110,14 @@ public final class Game {
             }
         }
         if (name.startsWith("lang")) return middle(langButton(name.charAt(4) - '0'));
-        if (name.startsWith("title")) return new int[]{ax + 324, 223 + 29 * (name.charAt(5) - '0') + 14};
+        if (name.startsWith("title")) return new int[]{ax + 324, 232 + 32 * (name.charAt(5) - '0') + 16};
         if (name.equals("ok")) return new int[]{optLeft() + 150, optTop() + 293};
         if (name.equals("cancel")) return new int[]{optLeft() + 250, optTop() + 293};
         switch (name) {
             case "map": return new int[]{26, BAR_Y + 20};
             case "status": return new int[]{vw - 72, BAR_Y + 26};
             case "menu": return middle(topButton());
-            case "save": return middle(menuButton(MENU_SAVE));
+            case "leave": return middle(menuButton(MENU_TITLE));
             case "option": return middle(menuButton(MENU_OPTION));
             case "squire": return new int[]{vw - 72, MATE_Y + 26};
             case "item": return new int[]{slotX(BAG) + 16, SLOT_Y + 16};
@@ -12765,7 +12852,7 @@ public final class Game {
 
     /** The screens outside the dungeon, 640 wide in the middle of the phone's. */
     private boolean onBackdrop() {
-        return state == TITLE || state == SLOTS || state == NAME_ENTRY || state == PROLOGUE || state == PREP || state == CREDIT
+        return state == TITLE || state == SLOTS || state == NAME_ENTRY || state == PROLOGUE || state == PREP
                 || state == STOCK || (state == ASK_STAIRS && (askKind == ASK_START || askKind == ASK_CLASS || askKind == ASK_OVERWRITE || askKind == ASK_CD));
     }
 
@@ -13077,14 +13164,16 @@ public final class Game {
      * original's save holds the whole floor and the adventurer records (0x4110d0 copies 0x4899e0).
      */
     private String floorState() {
-        if (map == null || (state != DUNGEON && state != INVENTORY && state != ASK_STAIRS && state != STATUS_WND
-                && state != SQUIRE_WND && state != SPELLS && state != MAPVIEW && state != OPTIONS && state != STICK_SET && state != MENU_WND)) return "";
+        if (map == null) return "";
         StringBuilder sb = new StringBuilder();
         sb.append(holyHere ? 1 : 0).append(',').append(holyUsed ? 1 : 0).append(',').append(px).append(',').append(py)
                 .append(',').append(facing).append(',').append(houseRoom).append(',').append(houseSprung ? 1 : 0)
                 .append(',').append(arrivals).append(',').append(detectMonsters ? 1 : 0).append(',').append(detectItems ? 1 : 0)
                 .append(',').append(detectFood ? 1 : 0).append(',').append(seeInvisible ? 1 : 0)
-                .append(',').append(squireAlive() ? squire.x : -1).append(',').append(squireAlive() ? squire.y : -1).append('~');
+                .append(',').append(squireAlive() ? squire.x : -1).append(',').append(squireAlive() ? squire.y : -1)
+                .append(',').append(builtFrom).append(',').append(builtBlaze ? 1 : 0)
+                // the circle that came with the Elder Blaze, which the seed knows nothing of
+                .append(',').append(map.circleX).append(',').append(map.circleY).append(',').append(map.circleWhole() ? 1 : 0).append('~');
         // the seen tiles, four to a hex digit
         for (int i = 0; i < Dungeon.SIZE * Dungeon.SIZE; i += 4) {
             int v = 0;
@@ -13142,6 +13231,11 @@ public final class Game {
         String[] h = part[0].split(",");
         holyUsed = h[1].equals("1");
         if (holyUsed) map.clearHoly();
+        if (h.length > 18 && map.circleX < 0 && !h[16].equals("-1")) {
+            int cx = Integer.parseInt(h[16]), cy = Integer.parseInt(h[17]);
+            if (h[18].equals("1")) map.circleOver(cx, cy);
+            else map.circleAt(cx, cy);
+        }
         px = Integer.parseInt(h[2]);
         py = Integer.parseInt(h[3]);
         facing = Integer.parseInt(h[4]);
