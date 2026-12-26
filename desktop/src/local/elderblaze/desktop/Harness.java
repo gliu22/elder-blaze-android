@@ -7300,12 +7300,46 @@ public class Harness implements Platform {
         h.save(g, out, "99-stock-back.png");
         on(g, "prep:move");
         on(g, "prep:move");
-        check(two && shut && g.taking().isEmpty() && pile.count == 3, "the button under the box takes a thing along and puts it back, OK closes the box");
+        check(two && shut && g.taking().isEmpty() && pile.count == 3, "the button beside the box takes a thing along and puts it back, OK closes the box");
         int blade = row == 0 ? 1 : 0;
         on(g, "prep:right" + blade);
         h.save(g, out, "99-stock-weapon.png");
         on(g, "prep:right" + blade);
         check(g.taking().size() == 1 && h.look(g).indexOf(Lang.TAKE_ALONG[Lang.ZH][0]) < 0, "a second touch on the row moves it as before, and the box goes with it");
+
+        // where the original puts the box: list 0 at 48, list 1 at 404, rows of 14 from 60, the box 204 x 196
+        Game f = new Game(h, 9104);
+        for (int i = 0; i < 24; i++) f.addToStock(9 + i, 1);
+        f.setLanguage(Lang.ZH);
+        f.openPreparation();
+        on(f, "prep:mode");
+        for (int i = 0; i < 9; i++) {
+            on(f, "prep:right0");
+            on(f, "prep:right0");
+        }
+        int placed = 0, kept = 0, tried = 0;
+        String wrong = "";
+        for (int[] at : new int[][]{{1, 14, 302, 60}, {0, 0, 150, 74}, {0, 11, 150, 228}, {1, 0, 302, 74}, {1, 11, 302, 228}, {1, 12, 302, 32}}) {
+            String spot = "prep:" + (at[0] == 0 ? "left" : "right") + at[1];
+            on(f, spot);
+            int[] ok = f.spot("prep:ok");
+            if (ok[0] - 184 == at[2] && ok[1] - 22 == at[3]) placed++;
+            else wrong += " " + spot + " at " + (ok[0] - 184) + "," + (ok[1] - 22);
+            h.save(f, out, "99-box-" + at[0] + "-" + at[1] + ".png");
+            // over the buttons of the screen the box takes the touch: nothing but closing happens
+            int had = f.taking().size();
+            f.tap(at[2] + 60, at[3] + 120);
+            tried++;
+            if (f.preparing() && f.taking().size() == had && h.look(f).contains(Lang.get(Lang.ZH, Lang.HERO_NAME))
+                    && !h.look(f).contains(Lang.TAKE_ALONG[Lang.ZH][0]) && !h.look(f).contains(Lang.TAKE_ALONG[Lang.ZH][1])) {
+                // still the lists: the row can be marked again and moved by the button
+                on(f, spot);
+                on(f, at[0] == 0 && at[1] < 3 ? "prep:ok" : "prep:move");
+                if (f.taking().size() == had + (at[0] == 1 ? 1 : at[1] < 3 ? 0 : -1)) kept++;
+            }
+        }
+        check(placed == 6, "the box opens where the original puts it, under the row or over it: " + placed + " of 6" + wrong);
+        check(kept == tried, "a touch on the box only closes it, also over the screen's buttons, and its own button works in every row: " + kept + " of " + tried);
         for (int w : new int[]{800, 960}) {
             g.setViewWidth(w);
             on(g, "prep:left1");

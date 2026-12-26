@@ -9791,6 +9791,7 @@ public final class Game {
     }
 
     private void tapPrep(int tx, int ty) {
+        if (tapPrepBox(tx - (vw - W) / 2, ty)) return;
         if (tx >= (vw - W) / 2 + 286 && tx < (vw - W) / 2 + 354 && ty >= 20 && ty < 50) {
             openOptions();
             return;
@@ -9842,24 +9843,10 @@ public final class Game {
     }
 
     /**
-     * One touch marks a row and shows what the thing is, a second one, or the button under the box, moves it across.
+     * One touch marks a row and shows what the thing is, a second one, or the button beside the box, moves it across.
      * The original moves at one click and tells about a thing at the right button (0x411f80); a finger has only one.
      */
     private void tapPrepLists(int x, int y) {
-        Item.Thing shown = prepShown();
-        if (shown != null) {
-            int bx = prepBoxLeft();
-            if (x >= bx - 6 && x < bx + 210) {
-                // the box lies over the other list: its button moves the thing, anywhere else on it closes it
-                if (prepMovable() && x >= bx + 12 && x < bx + 192 && y >= PREP_BOX_Y + 200 && y < PREP_BOX_Y + 252) {
-                    movePicked();
-                } else {
-                    prepPick = -1;
-                    sound("menu_back");
-                }
-                return;
-            }
-        }
         if (y < 60 || y >= 396) return;
         int r = (y - 60) / 14, now;
         if (x >= 48 && x < 240 && r < prepKit.size() + taking.size()) now = r;
@@ -9879,7 +9866,6 @@ public final class Game {
         }
     }
 
-    private static final int PREP_BOX_Y = 56;
 
     /** The thing whose row is marked on the preparation screen, or null. */
     private Item.Thing prepShown() {
@@ -9896,19 +9882,44 @@ public final class Game {
 
     private boolean prepMovable() { return prepPick >= prepKit.size(); }
 
-    /** The box stands over the list the marked thing is not in, from the left edge of the original's picture. */
-    private int prepBoxLeft() { return prepPick >= 100 ? 42 : 398; }
+    /** Left and top of the box in the original's picture (0x40efc6..0x40f06d): under the row, or over it, and shifted toward the middle. */
+    private int[] prepBox() {
+        int list = prepPick >= 100 ? 404 : 48, y = 60 + 14 * (prepPick % 100 + 1);
+        if (y + 196 > H) y -= 196 + 14;
+        return new int[]{list < W / 2 - 102 ? list + 102 : list - 102, y};
+    }
+
+    /** Left, top, width and height of the button that moves the thing: beside the box and next to the row, for the original has none. */
+    private int[] prepMove() {
+        int[] b = prepBox();
+        boolean under = b[1] > 60 + 14 * (prepPick % 100);
+        return new int[]{prepPick >= 100 ? b[0] + 206 : b[0] - 106, under ? b[1] + 2 : b[1] + 154, 104, 40};
+    }
+
+    /** A touch on the box or its button, which lie over the other buttons of the screen; false when it is on neither. */
+    private boolean tapPrepBox(int x, int y) {
+        if (prepShown() == null) return false;
+        int[] b = prepBox(), m = prepMove();
+        if (prepMovable() && x >= m[0] && x < m[0] + m[2] && y >= m[1] && y < m[1] + m[3]) {
+            movePicked();
+            return true;
+        }
+        if (x < b[0] || x >= b[0] + 204 || y < b[1] || y >= b[1] + 196) return false;
+        prepPick = -1;
+        sound("menu_back");
+        return true;
+    }
 
     private void renderPrepInfo() {
         Item.Thing t = prepShown();
         if (t == null) return;
-        int x = (vw - W) / 2 + prepBoxLeft();
+        int ax = (vw - W) / 2, x = ax + prepBox()[0], y = prepBox()[1], m[] = prepMove();
         // everything is known on this screen (0x40a68b), whatever the last adventure knew
         allKnown = true;
-        renderInfo(t, x, PREP_BOX_Y);
+        renderInfo(t, x, y);
         allKnown = false;
-        art.drawState("BOTTUN", 5, 0, 3, x + 168, PREP_BOX_Y + 8);
-        if (prepMovable()) button(x + 12, PREP_BOX_Y + 204, 180, 40, Lang.TAKE_ALONG[lang][prepPick >= 100 ? 0 : 1]);
+        art.drawState("BOTTUN", 5, 0, 3, x + 168, y + 8);
+        if (prepMovable()) button(ax + m[0], m[1], m[2], m[3], Lang.TAKE_ALONG[lang][prepPick >= 100 ? 0 : 1]);
     }
 
     /** The marked thing goes across, a stack one unit at a time (0x411f80). */
@@ -11171,8 +11182,8 @@ public final class Game {
         if (name.startsWith("prep:")) {
             String what = name.substring(5);
             if (what.equals("novice")) return new int[]{ax + 40 + NOVICE_X + 32, 28 + NOVICE_Y + 10};
-            if (what.equals("move")) return new int[]{ax + prepBoxLeft() + 102, PREP_BOX_Y + 224};
-            if (what.equals("ok")) return new int[]{ax + prepBoxLeft() + 184, PREP_BOX_Y + 22};
+            if (what.equals("move")) return new int[]{ax + prepMove()[0] + 52, prepMove()[1] + 20};
+            if (what.equals("ok")) return new int[]{ax + prepBox()[0] + 184, prepBox()[1] + 22};
             if (what.startsWith("class")) return new int[]{ax + 146, 28 + 284 + 20 * (what.charAt(5) - '1') + 10};
             if (what.startsWith("plus")) return new int[]{ax + 530, 28 + 164 + 20 * (what.charAt(4) - '0') + 10};
             if (what.startsWith("minus")) return new int[]{ax + 566, 28 + 164 + 20 * (what.charAt(5) - '0') + 10};

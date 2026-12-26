@@ -1326,7 +1326,7 @@ public final class Lang {
 
     private Lang() {}
 
-    /** The button under the box on the preparation screen: from the stock, and back into it. Ours. */
+    /** The button beside the box on the preparation screen: from the stock, and back into it. Ours. */
     public static final String[][] TAKE_ALONG = {{"Take along", "Put back"}, {"@{j6ae34,8}く", "倉庫に戻す"}, {"帶去冒險", "放回庫存"}};
     /** The way back to the first class, which the original does not have. */
     public static final String[] NOVICE_AGAIN = {"Novice", "見習いへ", "回見習"};
